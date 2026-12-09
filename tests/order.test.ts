@@ -1,6 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { blank, select, bodySchema, summary, newEmail } from "../src/lib/order";
+import {
+  blank,
+  select,
+  bodySchema,
+  summary,
+  newEmail,
+  initialSelection,
+} from "../src/lib/order";
 import { catalog, presets } from "../src/config/catalog";
 test("Presets, variants and toggles respect the active object and year", () => {
   const b = blank();
@@ -55,4 +62,22 @@ test("Stored documents resolve current catalog labels when summarized", () => {
   } finally {
     doc.name = original;
   }
+});
+
+test("Editing opens at a saved measurement scope and accepts the same document in another email", () => {
+  const body = blank();
+  body.customer.name = "Тест";
+  const obj = crypto.randomUUID();
+  body.objects.push({ id: obj, name: "Цех", source: null });
+  const types = presets[1].ids;
+  body.emails[0].items = select([], types, 2026, null);
+  const measurement = newEmail(),
+    copy = newEmail();
+  measurement.items = select([], types, 2023, obj);
+  copy.items = select([], types, 2023, obj);
+  body.emails.push(measurement, copy);
+  assert.deepEqual(initialSelection(body, 2026), { email: 1, obj, year: 2023 });
+  assert.ok(bodySchema.safeParse(body).success);
+  measurement.items.push({ ...measurement.items[0], id: crypto.randomUUID() });
+  assert.equal(bodySchema.safeParse(body).success, false);
 });

@@ -192,6 +192,16 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     const client = await db.connect();
     try {
       await client.query("BEGIN");
+      if (version !== null) {
+        const unchanged = await client.query(
+          "SELECT 1 FROM orders WHERE id=$1 AND version=$2 AND body=$3::jsonb FOR UPDATE",
+          [body.id, version, body],
+        );
+        if (unchanged.rowCount) {
+          await client.query("COMMIT");
+          return json({ id: body.id });
+        }
+      }
       const customer = body.customer;
       if (customer.source) {
         const {

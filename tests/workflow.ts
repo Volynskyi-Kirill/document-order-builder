@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright-core";
 import { t } from "../src/config/text";
-import { presets, statuses } from "../src/config/catalog";
-import type { Choice } from "../src/lib/client";
-import type { RecordView } from "../src/lib/order";
+import { catalog, presets, statuses } from "../src/config/catalog";
+import { draftKey, seal, type Choice } from "../src/lib/client";
+import { label, type RecordView } from "../src/lib/order";
 const base = process.env.TEST_URL || "http://localhost:3417";
 async function run() {
   const browser = await chromium.launch({
@@ -66,6 +66,11 @@ async function run() {
     await customerSearch.fill("Проверочный объект");
     assert.equal(await folderYear.inputValue(), "");
     await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
+    await phone.getByText(t.objects, { exact: true }).click();
+    await phone.getByRole("button", { name: t.addObject }).click();
+    await phone.getByPlaceholder(t.find).fill("Один объект");
+    await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
+    await phone.getByText(t.objects, { exact: true }).click();
     const choose = phone.getByRole("button", {
       name: presets[0].name,
       exact: true,
@@ -164,6 +169,20 @@ async function run() {
     const processed = await get(phone);
     assert.equal(processed.completed.length, 1);
     assert.equal(processed.internal_note, undefined);
+    const duplicate = structuredClone(processed.body);
+    duplicate.emails[0].items.push({
+      ...duplicate.emails[0].items[0],
+      id: crypto.randomUUID(),
+    });
+    assert.equal(
+      (
+        await phone.request.post("/api/save", {
+          headers: { Origin: base },
+          data: { body: duplicate, version: processed.version },
+        })
+      ).status(),
+      400,
+    );
     assert.equal(
       (
         await phone.request.post("/api/save", {
@@ -173,11 +192,75 @@ async function run() {
       ).status(),
       409,
     );
-    await phone.getByRole("button", { name: t.edit }).click();
+    const documentYear = phone.getByRole("combobox", {
+      name: t.year,
+      exact: true,
+    });
+    const scope = phone.getByRole("combobox", { name: t.scope });
+    const catalogCard = (name: string) =>
+      phone.locator(".doc").filter({
+        has: phone.getByText(name, { exact: true }),
+      });
+    const protocolCard = catalogCard(catalog.PROTOCOLS_WORD.name);
+    const edit = phone.getByRole("button", { name: t.edit, exact: true });
+    const save = phone.getByRole("button", { name: t.save, exact: true });
+    const session = await (await phone.request.get("/api/session")).json();
+    const oldDraft = await seal(
+      await draftKey(session.key),
+      JSON.stringify({
+        body: processed.body,
+        version: processed.version,
+        email: 0,
+        obj: null,
+        year: 2026,
+      }),
+    );
+    await phone.evaluate(
+      ([key, data]) => localStorage.setItem(key, data),
+      ["bureau-draft-" + processed.id, oldDraft],
+    );
+    await edit.click();
+    await protocolCard.and(phone.locator('[aria-pressed="true"]')).waitFor();
+    assert.equal(await scope.inputValue(), processed.body.objects[0].id);
+    assert.equal(
+      await documentYear.inputValue(),
+      String(processed.body.emails[0].items[0].year),
+    );
+    assert.match((await protocolCard.getAttribute("class")) ?? "", /\bon\b/);
+    await choose.click();
+    assert.equal(await phone.locator(".line").count(), 6);
+    await save.click();
+    await edit.waitFor();
+    assert.deepEqual(await get(phone), processed);
+
+    await edit.click();
+    await documentYear.selectOption("2025");
+    const historicalCard = phone.locator(".doc").nth(2);
+    assert.equal(await historicalCard.getAttribute("aria-pressed"), "true");
+    await historicalCard.click();
+    assert.equal(await historicalCard.getAttribute("aria-pressed"), "false");
+    assert.equal(await phone.locator(".line").count(), 5);
+    await historicalCard.click();
+    assert.equal(await historicalCard.getAttribute("aria-pressed"), "true");
+    assert.equal(await phone.locator(".line").count(), 6);
+    const historicalItem = processed.body.emails[0].items.find(
+      (item) => item.year === 2025 && item.type === "ACCOUNTING_EXCEL_UNSIGNED",
+    )!;
+    await phone
+      .locator(".review")
+      .getByRole("button", {
+        name: t.remove + " · " + label(historicalItem),
+        exact: true,
+      })
+      .last()
+      .click();
+    assert.equal(await historicalCard.getAttribute("aria-pressed"), "false");
+    await historicalCard.click();
     await phone.getByLabel(t.instructions).fill("Обновлено");
-    await phone.getByRole("button", { name: t.save }).click();
+    await save.click();
     await phone.getByText(t.changed, { exact: false }).waitFor();
     assert.equal((await get(pc)).status, "CLARIFY");
+    assert.deepEqual((await get(pc)).completed, processed.completed);
     await pc.reload();
     await pc.getByLabel(t.status, { exact: true }).selectOption("SENT");
     await pc.waitForFunction(
@@ -188,10 +271,14 @@ async function run() {
     await phone.getByPlaceholder(t.find).fill("Заказчик с объектами");
     await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
     await phone.getByText(t.objects, { exact: true }).click();
-    for (const name of ["Цех А", "Цех Б"]) {
+    for (const [name, year] of [
+      ["Цех А", "2026"],
+      ["Цех Б", "2025"],
+    ]) {
       await phone.getByRole("button", { name: t.addObject }).click();
       await phone.getByPlaceholder(t.find).fill(name);
       await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
+      await documentYear.selectOption(year);
       await phone
         .getByRole("button", { name: presets[1].name, exact: true })
         .click();
@@ -201,6 +288,13 @@ async function run() {
       .getByRole("button", { name: presets[2].name, exact: true })
       .click();
     await phone.getByRole("button", { name: t.addEmail }).click();
+    await documentYear.selectOption("2024");
+    const recipient = phone.getByRole("combobox", {
+      name: t.recipient,
+      exact: true,
+    });
+    await recipient.selectOption("other");
+    await phone.getByLabel(t.recipientName).fill("Отдел замеров");
     await phone.getByText(new RegExp(t.custom)).click();
     await phone.getByLabel(t.name, { exact: true }).fill("Бирки");
     await phone
@@ -212,7 +306,7 @@ async function run() {
     await phone.getByRole("button", { name: t.submit }).click();
     await phone.getByText(t.created, { exact: true }).waitFor();
     const advanced: RecordView = await (
-      await pc.request.get(
+      await phone.request.get(
         "/api/order?id=" + new URL(phone.url()).hash.split("/")[1],
       )
     ).json();
@@ -229,6 +323,36 @@ async function run() {
       [2, 2],
     );
     assert.equal(advanced.body.emails[1].items[0].note, "Отдельно");
+    await edit.click();
+    await protocolCard.and(phone.locator('[aria-pressed="true"]')).waitFor();
+    assert.equal(await scope.inputValue(), advanced.body.objects[0].id);
+    assert.equal(await documentYear.inputValue(), "2026");
+    await scope.selectOption(advanced.body.objects[1].id);
+    assert.equal(await documentYear.inputValue(), "2025");
+    assert.equal(await protocolCard.getAttribute("aria-pressed"), "true");
+    await phone.getByText(t.objects, { exact: true }).click();
+    await phone
+      .getByRole("button", { name: t.email + " 2", exact: true })
+      .click();
+    assert.equal(await scope.inputValue(), "");
+    assert.equal(await documentYear.inputValue(), "2024");
+    assert.equal(await recipient.inputValue(), "other");
+    assert.equal(
+      await phone.getByLabel(t.recipientName).inputValue(),
+      "Отдел замеров",
+    );
+    const customRow = phone.locator(".review .line").filter({
+      has: phone.getByText("Бирки", { exact: true }),
+    });
+    await customRow.locator("summary").click();
+    assert.equal(await customRow.locator("textarea").inputValue(), "Отдельно");
+    await save.click();
+    await edit.waitFor();
+    const advancedId = advanced.id;
+    assert.deepEqual(
+      await (await phone.request.get("/api/order?id=" + advancedId)).json(),
+      advanced,
+    );
 
     async function confirmDeletion(page: Page, accept: boolean) {
       const dialogEvent = page.waitForEvent("dialog");

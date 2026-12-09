@@ -34,7 +34,11 @@ import {
   newEmail,
   select,
   bodySchema,
+  catalogItemIndex,
+  initialSelection,
+  selectionYear,
   type Body,
+  type DocumentSelection,
   type Email,
 } from "../lib/order";
 import { api, seal, unseal, type Choice } from "../lib/client";
@@ -46,6 +50,13 @@ type Props = {
   version?: number;
   finish: (id: string) => void;
 };
+type StoredDraft = {
+  body: Body;
+  version: number | null;
+} & (
+  | { selection: DocumentSelection }
+  | (DocumentSelection & { selection?: undefined })
+);
 const icons = {
   package: Package,
   files: Files,
@@ -60,21 +71,27 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
   const [b, setBody] = useState<Body>(() => initial || blank()),
     [copied, setCopied] = useState(false),
     [ready, setReady] = useState(false),
-    [selectedYear, setYear] = useState(currentYear),
-    [email, setEmail] = useState(0),
-    [obj, setObject] = useState<string | null>(null),
+    [selection, setSelection] = useState(() =>
+      initialSelection(b, currentYear),
+    ),
     [changingCustomer, setChangingCustomer] = useState(false),
     [adding, setAddingObject] = useState(false),
     [custom, setCustomName] = useState(""),
     [note, setCustomNote] = useState(""),
     [busy, setSaving] = useState(false),
     [err, setError] = useState("");
-  const year =
-    Number.isInteger(selectedYear) &&
-    selectedYear >= MIN_DOCUMENT_YEAR &&
-    selectedYear <= maxDocumentYear
-      ? selectedYear
-      : currentYear;
+  const { email, obj, year: selectedYear } = selection;
+  const yearOptions = new Set([
+    ...Array.from(
+      { length: maxDocumentYear - MIN_DOCUMENT_YEAR + 1 },
+      (_, index) => maxDocumentYear - index,
+    ),
+    ...(initial?.emails ?? []).flatMap((entry) =>
+      entry.items.map((item) => item.year),
+    ),
+    ...b.emails.flatMap((entry) => entry.items.map((item) => item.year)),
+  ]);
+  const year = yearOptions.has(selectedYear) ? selectedYear : currentYear;
   const key = "bureau-draft-" + (initial?.id || "new"),
     active = b.emails[email] || b.emails[0],
     count = b.emails.reduce((sum, e) => sum + e.items.length, 0);
@@ -84,12 +101,15 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
       try {
         const raw = localStorage.getItem(key);
         if (raw) {
-          const saved = JSON.parse(await unseal(draftKey, raw));
+          const saved = JSON.parse(await unseal(draftKey, raw)) as StoredDraft;
           if (live && saved.version === (version ?? null)) {
             setBody(saved.body);
-            setYear(saved.year);
-            setEmail(saved.email);
-            setObject(saved.obj);
+            setSelection(
+              saved.selection ??
+                (version === undefined
+                  ? { year: saved.year, email: saved.email, obj: saved.obj }
+                  : initialSelection(saved.body, currentYear)),
+            );
           }
         }
       } catch {
@@ -101,13 +121,13 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
     return () => {
       live = false;
     };
-  }, [key, draftKey, version]);
+  }, [key, draftKey, version, currentYear]);
   useEffect(() => {
     if (!ready || busy) return;
     let live = true;
     seal(
       draftKey,
-      JSON.stringify({ body: b, year, email, obj, version: version ?? null }),
+      JSON.stringify({ body: b, selection, version: version ?? null }),
     )
       .then((x) => {
         if (live) localStorage.setItem(key, x);
@@ -118,12 +138,31 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
     return () => {
       live = false;
     };
-  }, [ready, b, year, email, obj, key, draftKey, busy, version]);
-  function change(id: string, patch: Partial<Email>) {
+  }, [ready, b, selection, key, draftKey, busy, version]);
+  function change(id: string, patch: (entry: Email) => Partial<Email>) {
     setBody((x) => ({
       ...x,
-      emails: x.emails.map((e) => (e.id === id ? { ...e, ...patch } : e)),
+      emails: x.emails.map((e) => (e.id === id ? { ...e, ...patch(e) } : e)),
     }));
+  }
+  function switchEmail(index: number) {
+    const { items } = b.emails[index];
+    const target =
+      !items.length || items.some((item) => item.objectId === obj)
+        ? obj
+        : (items.find((item) => item.objectId)?.objectId ?? null);
+    setSelection({
+      email: index,
+      obj: target,
+      year: selectionYear(items, target, year),
+    });
+  }
+  function switchObject(objectId: string | null) {
+    setSelection({
+      email,
+      obj: objectId,
+      year: selectionYear(active.items, objectId, year),
+    });
   }
   function customer(c: Choice) {
     const object = {
@@ -157,7 +196,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
       },
       objects,
     });
-    setObject(selected?.id ?? null);
+    switchObject(selected?.id ?? null);
     setChangingCustomer(false);
   }
   function addObject(c: Choice) {
@@ -170,7 +209,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
       name: c.object,
     };
     if (!existing) setBody({ ...b, objects: [...b.objects, o] });
-    setObject(o.id);
+    switchObject(o.id);
     setAddingObject(false);
   }
   async function submit() {
@@ -229,11 +268,10 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                 {t.recipient}
                 <select
                   value={active.recipient}
-                  onChange={(e) =>
-                    change(active.id, {
-                      recipient: e.target.value as Email["recipient"],
-                    })
-                  }
+                  onChange={(e) => {
+                    const recipient = e.target.value as Email["recipient"];
+                    change(active.id, () => ({ recipient }));
+                  }}
                 >
                   {Object.entries(recipients).map(([v, n]) => (
                     <option key={v} value={v}>
@@ -247,16 +285,20 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                 <select
                   aria-label={t.year}
                   value={year}
-                  onChange={(event) => setYear(Number(event.target.value))}
+                  onChange={(event) =>
+                    setSelection({
+                      ...selection,
+                      year: Number(event.target.value),
+                    })
+                  }
                 >
-                  {Array.from(
-                    { length: maxDocumentYear - MIN_DOCUMENT_YEAR + 1 },
-                    (_, index) => maxDocumentYear - index,
-                  ).map((value) => (
-                    <option key={value} value={value}>
-                      {value}
-                    </option>
-                  ))}
+                  {[...yearOptions]
+                    .sort((a, b) => b - a)
+                    .map((value) => (
+                      <option key={value} value={value}>
+                        {value}
+                      </option>
+                    ))}
                 </select>
               </label>
             </div>
@@ -266,7 +308,10 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                 <input
                   value={active.to}
                   maxLength={400}
-                  onChange={(e) => change(active.id, { to: e.target.value })}
+                  onChange={(e) => {
+                    const to = e.target.value;
+                    change(active.id, () => ({ to }));
+                  }}
                 />
               </label>
             )}
@@ -277,7 +322,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                   <button
                     className={n === email ? "on" : ""}
                     key={e.id}
-                    onClick={() => setEmail(n)}
+                    onClick={() => switchEmail(n)}
                   >
                     {t.email} {n + 1}
                   </button>
@@ -285,7 +330,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                 <button
                   onClick={() => {
                     setBody({ ...b, emails: [...b.emails, newEmail()] });
-                    setEmail(b.emails.length);
+                    setSelection({ ...selection, email: b.emails.length });
                   }}
                 >
                   <Plus />
@@ -298,7 +343,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                         ...b,
                         emails: b.emails.filter((e) => e.id !== active.id),
                       });
-                      setEmail(0);
+                      switchEmail(0);
                     }}
                   >
                     {t.remove}
@@ -316,7 +361,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                 {t.scope}
                 <select
                   value={obj || ""}
-                  onChange={(e) => setObject(e.target.value || null)}
+                  onChange={(e) => switchObject(e.target.value || null)}
                 >
                   <option value="">{t.shared}</option>
                   {b.objects.map((o) => (
@@ -346,9 +391,9 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                     key={p.name}
                     title={p.ids.map((id) => catalog[id].name).join(", ")}
                     onClick={() =>
-                      change(active.id, {
-                        items: select(active.items, p.ids, year, obj),
-                      })
+                      change(active.id, (entry) => ({
+                        items: select(entry.items, p.ids, year, obj),
+                      }))
                     }
                   >
                     <Icon />
@@ -369,17 +414,16 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                 <div className="twocol">
                   {docIds
                     .filter(
-                      (id) => catalog[id].group === g && catalog[id].available,
+                      (id) =>
+                        catalog[id].group === g &&
+                        (catalog[id].available ||
+                          catalogItemIndex(active.items, id, year, obj) >= 0),
                     )
                     .sort((a, b) => catalog[a].order - catalog[b].order)
                     .map((id) => {
                       const d = catalog[id],
-                        selected = active.items.some(
-                          (i) =>
-                            i.type === id &&
-                            i.year === year &&
-                            i.objectId === obj,
-                        ),
+                        selected =
+                          catalogItemIndex(active.items, id, year, obj) >= 0,
                         Icon = icons[d.icon];
                       return (
                         <button
@@ -388,15 +432,9 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                           className={"doc " + (selected ? "on" : "")}
                           aria-pressed={selected}
                           onClick={() =>
-                            change(active.id, {
-                              items: select(
-                                active.items,
-                                [id],
-                                year,
-                                obj,
-                                true,
-                              ),
-                            })
+                            change(active.id, (entry) => ({
+                              items: select(entry.items, [id], year, obj, true),
+                            }))
                           }
                         >
                           <span className="docTop">
@@ -444,19 +482,21 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
               <button
                 disabled={!custom.trim()}
                 onClick={() => {
-                  if (
-                    !active.items.some(
-                      (i) =>
-                        !i.type &&
-                        i.custom.toLowerCase() ===
-                          custom.trim().toLowerCase() &&
-                        i.year === year &&
-                        i.objectId === obj,
+                  change(active.id, (entry) => {
+                    if (
+                      entry.items.some(
+                        (i) =>
+                          !i.type &&
+                          i.custom.toLowerCase() ===
+                            custom.trim().toLowerCase() &&
+                          i.year === year &&
+                          i.objectId === obj,
+                      )
                     )
-                  )
-                    change(active.id, {
+                      return {};
+                    return {
                       items: [
-                        ...active.items,
+                        ...entry.items,
                         {
                           id: crypto.randomUUID(),
                           type: null,
@@ -466,7 +506,8 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                           note,
                         },
                       ],
-                    });
+                    };
+                  });
                   setCustomName("");
                   setCustomNote("");
                 }}
@@ -494,20 +535,16 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
           <Contents
             body={b}
             remove={(id, item) =>
-              change(id, {
-                items: b.emails
-                  .find((e) => e.id === id)!
-                  .items.filter((i) => i.id !== item),
-              })
+              change(id, (entry) => ({
+                items: entry.items.filter((i) => i.id !== item),
+              }))
             }
             note={(id, item, value) =>
-              change(id, {
-                items: b.emails
-                  .find((e) => e.id === id)!
-                  .items.map((i) =>
-                    i.id === item ? { ...i, note: value } : i,
-                  ),
-              })
+              change(id, (entry) => ({
+                items: entry.items.map((i) =>
+                  i.id === item ? { ...i, note: value } : i,
+                ),
+              }))
             }
           />
           <label>

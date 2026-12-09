@@ -74,6 +74,11 @@ export const bodySchema = z
 export type Body = z.infer<typeof bodySchema>;
 export type Item = z.infer<typeof itemSchema>;
 export type Email = Body["emails"][number];
+export type DocumentSelection = {
+  email: number;
+  obj: string | null;
+  year: number;
+};
 export type Role = "requester" | "executor";
 export type RecordView = {
   body: Body;
@@ -98,6 +103,50 @@ export function blank(): Body {
     instructions: "",
   };
 }
+export function selectionYear(
+  items: Item[],
+  obj: string | null,
+  preferred: number,
+) {
+  const available = items
+    .filter((item) => item.objectId === obj)
+    .map((item) => item.year);
+  return available.length && !available.includes(preferred)
+    ? Math.max(...available)
+    : preferred;
+}
+
+export function initialSelection(
+  body: Body,
+  currentYear: number,
+): DocumentSelection {
+  const measurementEmail = body.emails.findIndex((entry) =>
+    entry.items.some((item) => item.objectId),
+  );
+  const email =
+    measurementEmail >= 0
+      ? measurementEmail
+      : Math.max(
+          0,
+          body.emails.findIndex((entry) => entry.items.length),
+        );
+  const items = body.emails[email].items;
+  const obj = items.find((item) => item.objectId)?.objectId ?? null;
+  return { email, obj, year: selectionYear(items, obj, currentYear) };
+}
+
+export function catalogItemIndex(
+  items: Item[],
+  type: DocId,
+  year: number,
+  objectId: string | null,
+) {
+  return items.findIndex(
+    (item) =>
+      item.type === type && item.year === year && item.objectId === objectId,
+  );
+}
+
 export function select(
   items: Item[],
   ids: DocId[],
@@ -107,9 +156,7 @@ export function select(
 ) {
   const next = [...items];
   for (const type of ids) {
-    const at = next.findIndex(
-      (i) => i.type === type && i.year === year && i.objectId === objectId,
-    );
+    const at = catalogItemIndex(next, type, year, objectId);
     if (at < 0 && catalog[type].available)
       next.push({
         id: crypto.randomUUID(),

@@ -243,12 +243,12 @@ export function Workspace() {
             ) : (
               key && (
                 <Builder
-                  key={edit?.body.id || "new"}
+                  key={page.startsWith("edit/") ? page : "new"}
                   initial={page.startsWith("edit/") ? edit?.body : undefined}
                   version={page.startsWith("edit/") ? edit?.version : undefined}
                   draftKey={key}
                   finish={(id) => {
-                    setMessage(edit ? t.saved : t.created);
+                    setMessage(page.startsWith("edit/") ? t.saved : t.created);
                     setEdit(null);
                     go("order/" + id);
                   }}
