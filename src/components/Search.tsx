@@ -9,16 +9,17 @@ import {
 } from "react";
 import { Search as Glass, Plus, Building2, ChevronDown } from "lucide-react";
 import { api, type Choice } from "../lib/client";
+import { objectMeta, objectTitle, type ObjectRef } from "../lib/order";
 import { t } from "../config/text";
 
 type FolderYears = { years: string[]; defaultYear: string };
 
 export function Search({
   pick,
-  customerName,
+  customer,
 }: {
   pick: (c: Choice) => void;
-  customerName?: string;
+  customer?: ObjectRef;
 }) {
   const [query, setQuery] = useState(""),
     [folderYears, setFolderYears] = useState<FolderYears>(),
@@ -106,6 +107,8 @@ export function Search({
     closeSearch();
     pick(c);
   }
+  const customerName = customer?.name;
+  const pickedMeta = customer?.name ? objectMeta(customer) : "";
   const trigger = (
     <button
       type="button"
@@ -127,12 +130,13 @@ export function Search({
   );
   return (
     <div className="customer-picker">
-      {customerName ? (
+      {customer?.name ? (
         <div className="picked">
           <Building2 aria-hidden />
           <div>
             <small>{t.customer}</small>
-            <b>{customerName}</b>
+            <b>{objectTitle(customer)}</b>
+            {pickedMeta && <small className="object-meta">{pickedMeta}</small>}
           </div>
           {trigger}
         </div>
@@ -226,6 +230,7 @@ export function Search({
                   original: null,
                   year: "",
                   num: null,
+                  protocols: null,
                 })
               }
             >

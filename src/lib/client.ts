@@ -45,6 +45,7 @@ export type Choice = {
   original: string | null;
   year: string;
   num: string | null;
+  protocols?: string | null;
 };
 export async function draftKey(secret: string) {
   return crypto.subtle.importKey(

@@ -70,6 +70,8 @@ export const t = {
   details: "Сведения о документах",
   scope: "Для объекта",
   number: "№",
+  folder: "Папка",
+  protocolsShort: "Прот.",
   draftFail: "Черновик не удалось сохранить на устройстве.",
   done: "Выполнено",
   changed: "Требования изменены",

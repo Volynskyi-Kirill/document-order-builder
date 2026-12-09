@@ -2,7 +2,13 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db, identity, login, logout, draftSecret } from "@/lib/server";
 import type { Choice } from "@/lib/client";
-import { bodySchema, type Body, type Role, type RecordView } from "@/lib/order";
+import {
+  bodySchema,
+  protocolRange,
+  type Body,
+  type Role,
+  type RecordView,
+} from "@/lib/order";
 import { statuses } from "@/config/catalog";
 type Ctx = { params: Promise<{ action: string }> };
 const naturalOrder = new Intl.Collator("ru", { numeric: true });
@@ -11,6 +17,70 @@ const json = (data: unknown, status = 200) =>
     status,
     headers: { "Cache-Control": "private, no-store", Vary: "Cookie" },
   });
+type SourceMeta = {
+  year?: number | string | null;
+  objectNumber?: string | null;
+  first?: number | string | null;
+  last?: number | string | null;
+};
+function extractSourceMeta(meta: SourceMeta) {
+  const number =
+    typeof meta.objectNumber === "string" && meta.objectNumber.trim()
+      ? meta.objectNumber.trim()
+      : undefined;
+  const rawYear =
+    meta.year !== null && meta.year !== undefined ? String(meta.year).trim() : "";
+  const folderYear = /^[0-9]{4}$/.test(rawYear) ? rawYear : undefined;
+  const protocols = protocolRange(meta.first, meta.last) ?? undefined;
+  return { number, folderYear, protocols };
+}
+async function hydrateBodies(bodies: Body[]) {
+  const sources = new Set<string>();
+  const needsMeta = (entry: {
+    source: string | null;
+    number?: string | null;
+    folderYear?: string | null;
+    protocols?: string | null;
+  }) =>
+    !!entry.source &&
+    (entry.number === undefined ||
+      entry.folderYear === undefined ||
+      entry.protocols === undefined);
+  for (const body of bodies) {
+    if (needsMeta(body.customer) && body.customer.source)
+      sources.add(body.customer.source);
+    for (const obj of body.objects) {
+      if (needsMeta(obj) && obj.source) sources.add(obj.source);
+    }
+  }
+  if (!sources.size) return;
+  const { rows } = await db.query<{ id: string; meta: SourceMeta }>(
+    "SELECT id, meta FROM source_entries WHERE id = ANY($1::text[])",
+    [[...sources]],
+  );
+  const byId = new Map(
+    rows.map((row) => [row.id, extractSourceMeta(row.meta)]),
+  );
+  const apply = (entry: {
+    source: string | null;
+    number?: string | null;
+    folderYear?: string | null;
+    protocols?: string | null;
+  }) => {
+    if (!entry.source) return;
+    const found = byId.get(entry.source);
+    if (!found) return;
+    if (entry.number === undefined && found.number) entry.number = found.number;
+    if (entry.folderYear === undefined && found.folderYear)
+      entry.folderYear = found.folderYear;
+    if (entry.protocols === undefined && found.protocols)
+      entry.protocols = found.protocols;
+  };
+  for (const body of bodies) {
+    apply(body.customer);
+    for (const obj of body.objects) apply(obj);
+  }
+}
 function present(row: RecordView, role: Role) {
   if (role === "requester") delete row.internal_note;
   return row;
@@ -36,16 +106,19 @@ async function searchCustomers(q: URLSearchParams, yearsOnly: boolean) {
         defaultYear: years.includes(configured) ? configured : (years[0] ?? ""),
       });
     }
-    const { rows } = await db.query<Choice>(
+    const { rows } = await db.query<
+      Choice & { first?: string | null; last?: string | null }
+    >(
       `WITH choices AS (
         SELECT s.id AS source, c.id, COALESCE(c.name, s.meta->>'displayName') AS name,
                s.meta->>'displayName' AS object, s.meta->>'original' AS original,
-               s.meta->>'year' AS year, s.meta->>'objectNumber' AS num, s.aliases
+               s.meta->>'year' AS year, s.meta->>'objectNumber' AS num,
+               s.meta->>'first' AS first, s.meta->>'last' AS last, s.aliases
         FROM source_entries s
         LEFT JOIN customers c ON c.id = s.customer_id
         WHERE s.active
         UNION ALL
-        SELECT NULL, c.id, c.name, c.name, NULL, '', '', ARRAY[]::text[]
+        SELECT NULL, c.id, c.name, c.name, NULL, '', '', NULL, NULL, ARRAY[]::text[]
         FROM customers c
         WHERE NOT EXISTS (SELECT FROM source_entries s WHERE s.customer_id = c.id)
       )
@@ -57,7 +130,11 @@ async function searchCustomers(q: URLSearchParams, yearsOnly: boolean) {
         ) > 0)`,
       [term, year],
     );
-    rows.sort(
+    const result: Choice[] = rows.map(({ first, last, ...choice }) => ({
+      ...choice,
+      protocols: protocolRange(first, last),
+    }));
+    result.sort(
       (a, b) =>
         naturalOrder.compare(b.year, a.year) ||
         Number(!a.num) - Number(!b.num) ||
@@ -65,7 +142,7 @@ async function searchCustomers(q: URLSearchParams, yearsOnly: boolean) {
         naturalOrder.compare(a.object, b.object) ||
         (a.source ?? a.id ?? "").localeCompare(b.source ?? b.id ?? ""),
     );
-    return json(rows);
+    return json(result);
   } catch (error) {
     const code = error instanceof Error && "code" in error ? error.code : null;
     console.error("Customer search failed", {
@@ -89,23 +166,27 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   if (action === "session") return json({ role, key: draftSecret(role) });
   if (action === "orders") {
     const offset = Math.max(0, Number(q.get("offset")) || 0);
-    const { rows } = await db.query(
+    const { rows } = await db.query<RecordView>(
       "SELECT * FROM orders ORDER BY number DESC LIMIT 25 OFFSET $1",
       [offset],
     );
+    await hydrateBodies(rows.map((r) => r.body));
     return json(rows.map((r) => present(r, role)));
   }
   if (action === "order" && z.uuid().safeParse(q.get("id")).success) {
     const {
       rows: [row],
-    } = await db.query("SELECT * FROM orders WHERE id=$1", [q.get("id")]);
+    } = await db.query<RecordView>("SELECT * FROM orders WHERE id=$1", [
+      q.get("id"),
+    ]);
     if (!row) return json({}, 404);
     row.revisions = (
-      await db.query(
+      await db.query<{ version: number; body: Body; changed: string }>(
         "SELECT version,body,changed FROM revisions WHERE order_id=$1 ORDER BY version DESC",
         [row.id],
       )
     ).rows;
+    await hydrateBodies([row.body, ...row.revisions.map((rev) => rev.body)]);
     return json(present(row, role));
   }
   return json({}, 404);

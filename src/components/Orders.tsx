@@ -14,6 +14,8 @@ import {
   summary,
   label,
   recipient,
+  objectMeta,
+  objectTitle,
   type RecordView,
   type Role,
   type Body,
@@ -78,35 +80,41 @@ export function History({ open }: { open: (id: string) => void }) {
         </div>
       ) : (
         <div className="stack">
-          {rows.map((r) => (
-            <button
-              className="panel orderrow"
-              key={r.id}
-              onClick={() => open(r.id)}
-            >
-              <div className="spread">
+          {rows.map((r) => {
+            const customerMeta = objectMeta(r.body.customer);
+            return (
+              <button
+                className="panel orderrow"
+                key={r.id}
+                onClick={() => open(r.id)}
+              >
+                <div className="spread">
+                  <small>
+                    {t.order} № {r.number} · {date(r.created)}
+                  </small>
+                  <span className="draft">{statuses[r.status]}</span>
+                </div>
+                <h2>
+                  <span>{objectTitle(r.body.customer)}</span>
+                  <ChevronRight />
+                </h2>
+                {customerMeta && (
+                  <small className="object-meta">{customerMeta}</small>
+                )}
+                <p>
+                  {t.email} × {r.body.emails.length} ·{" "}
+                  {r.body.emails.map(recipient).join(", ")}
+                </p>
                 <small>
-                  {t.order} № {r.number} · {date(r.created)}
+                  {r.body.emails
+                    .flatMap((e) =>
+                      e.items.map((i) => label(i) + " (" + i.year + ")"),
+                    )
+                    .join(" • ")}
                 </small>
-                <span className="draft">{statuses[r.status]}</span>
-              </div>
-              <h2>
-                {r.body.customer.name}
-                <ChevronRight />
-              </h2>
-              <p>
-                {t.email} × {r.body.emails.length} ·{" "}
-                {r.body.emails.map(recipient).join(", ")}
-              </p>
-              <small>
-                {r.body.emails
-                  .flatMap((e) =>
-                    e.items.map((i) => label(i) + " (" + i.year + ")"),
-                  )
-                  .join(" • ")}
-              </small>
-            </button>
-          ))}
+              </button>
+            );
+          })}
         </div>
       )}
       {more && <button onClick={() => setPages(pages + 1)}>{t.more}</button>}
@@ -201,18 +209,20 @@ export function Detail({
     }
   }
   if (!r) return <p role={err ? "alert" : undefined}>{err || t.loading}</p>;
+  const customerMeta = objectMeta(r.body.customer);
   return (
     <>
       <button className="textbtn" onClick={back}>
         <ArrowLeft />
         {t.back}
       </button>
-      <header className="pagehead">
+      <header className="pagehead builder-head">
         <div>
           <p className="eyebrow">
             {t.order} № {r.number} · {date(r.created)}
           </p>
-          <h1>{r.body.customer.name}</h1>
+          <h1>{objectTitle(r.body.customer)}</h1>
+          {customerMeta && <p className="object-meta">{customerMeta}</p>}
         </div>
         <span className="draft">{statuses[r.status]}</span>
       </header>

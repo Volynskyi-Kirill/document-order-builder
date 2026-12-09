@@ -1,5 +1,14 @@
 import { Trash2, Mail, Inbox, Check } from "lucide-react";
-import { type Body, type Item, years, label, recipient } from "../lib/order";
+import {
+  type Body,
+  type Item,
+  years,
+  label,
+  recipient,
+  objectLabel,
+  objectMeta,
+  objectTitle,
+} from "../lib/order";
 import { t } from "../config/text";
 type Props = {
   body: Body;
@@ -60,9 +69,15 @@ export function Contents({
       </div>
     );
   }
+  const customerMeta = body.customer.name ? objectMeta(body.customer) : "";
   return (
     <>
-      {body.customer.name && <h3>{body.customer.name}</h3>}
+      {body.customer.name && (
+        <div className="summary-customer">
+          <h3>{objectTitle(body.customer)}</h3>
+          {customerMeta && <small className="object-meta">{customerMeta}</small>}
+        </div>
+      )}
       {body.emails.map((e, n) => (
         <section className="envelope" key={e.id}>
           <div className="mailhead">
@@ -88,12 +103,14 @@ export function Contents({
                   );
                   return items.length ? (
                     <div key={id || "shared"}>
-                      {body.objects.length > 0 && (
-                        <small>
-                          {body.objects.find((o) => o.id === id)?.name ||
-                            t.shared}
-                        </small>
-                      )}
+                      {body.objects.length > 0 && (() => {
+                        const obj = body.objects.find((o) => o.id === id);
+                        return (
+                          <small className="object-scope">
+                            {obj ? objectLabel(obj) : t.shared}
+                          </small>
+                        );
+                      })()}
                       {items.map((i) => row(i, e.id))}
                     </div>
                   ) : null;

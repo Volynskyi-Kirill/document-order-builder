@@ -13,7 +13,18 @@ const source = z
   .string()
   .regex(/^[a-f0-9]{64}$/)
   .nullable();
-const object = z.object({ id: z.uuid(), name, source });
+const optionalMeta = (max: number) =>
+  z.string().trim().min(1).max(max).nullable().optional();
+const objectMetadata = {
+  number: optionalMeta(40),
+  folderYear: z
+    .string()
+    .regex(/^[0-9]{4}$/)
+    .nullable()
+    .optional(),
+  protocols: optionalMeta(80),
+};
+const object = z.object({ id: z.uuid(), name, source, ...objectMetadata });
 export const itemSchema = z
   .object({
     id: z.uuid(),
@@ -27,7 +38,7 @@ export const itemSchema = z
 export const bodySchema = z
   .object({
     id: z.uuid(),
-    customer: z.object({ id: z.uuid(), name, source }),
+    customer: z.object({ id: z.uuid(), name, source, ...objectMetadata }),
     objects: z.array(object).max(100),
     emails: z
       .array(
@@ -170,6 +181,53 @@ export function select(
   }
   return next;
 }
+export type ObjectRef = {
+  name: string;
+  number?: string | null;
+  folderYear?: string | null;
+  protocols?: string | null;
+};
+export function protocolRange(
+  first?: number | string | null,
+  last?: number | string | null,
+): string | null {
+  const start =
+    typeof first === "number"
+      ? Number.isInteger(first)
+        ? String(first)
+        : null
+      : typeof first === "string" && /^\d+$/.test(first.trim())
+        ? first.trim()
+        : null;
+  if (!start) return null;
+  const end =
+    typeof last === "number"
+      ? Number.isInteger(last)
+        ? String(last)
+        : null
+      : typeof last === "string" && /^\d+$/.test(last.trim())
+        ? last.trim()
+        : null;
+  return end && end !== start ? `${start}–${end}` : start;
+}
+export function objectTitle(ref: ObjectRef): string {
+  const num = ref.number?.trim();
+  return num ? `${t.number} ${num} — ${ref.name}` : ref.name;
+}
+export function objectMeta(ref: ObjectRef): string {
+  const parts: string[] = [];
+  const folderYear = ref.folderYear?.trim();
+  const protocols = ref.protocols?.trim();
+  if (folderYear) parts.push(`${t.folder} ${folderYear}`);
+  if (protocols) parts.push(`${t.protocolsShort} ${protocols}`);
+  return parts.join(" · ");
+}
+export function objectLabel(ref: ObjectRef): string {
+  if (!ref.name) return "";
+  const title = objectTitle(ref);
+  const meta = objectMeta(ref);
+  return meta ? `${title} (${meta})` : title;
+}
 export function label(i: Item) {
   return i.type ? docLabel(i.type) : i.custom;
 }
@@ -181,7 +239,7 @@ export function years(e: Email) {
 }
 export function summary(b: Body) {
   return [
-    b.customer.name,
+    objectLabel(b.customer),
     ...b.emails.map((e, n) =>
       [
         t.email + " " + (n + 1) + " · " + recipient(e),
@@ -190,15 +248,17 @@ export function summary(b: Body) {
             y,
             ...e.items
               .filter((i) => i.year === y)
-              .map(
-                (i) =>
+              .map((i) => {
+                const obj = i.objectId
+                  ? b.objects.find((o) => o.id === i.objectId)
+                  : undefined;
+                return (
                   "• " +
                   label(i) +
-                  (i.objectId
-                    ? " — " + b.objects.find((o) => o.id === i.objectId)?.name
-                    : "") +
-                  (i.note ? " (" + i.note + ")" : ""),
-              ),
+                  (obj ? " — " + objectLabel(obj) : "") +
+                  (i.note ? " (" + i.note + ")" : "")
+                );
+              }),
           ].join("\n"),
         ),
       ].join("\n"),

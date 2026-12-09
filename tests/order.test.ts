@@ -7,6 +7,10 @@ import {
   summary,
   newEmail,
   initialSelection,
+  protocolRange,
+  objectTitle,
+  objectMeta,
+  objectLabel,
 } from "../src/lib/order";
 import { catalog, presets } from "../src/config/catalog";
 test("Presets, variants and toggles respect the active object and year", () => {
@@ -80,4 +84,49 @@ test("Editing opens at a saved measurement scope and accepts the same document i
   assert.ok(bodySchema.safeParse(body).success);
   measurement.items.push({ ...measurement.items[0], id: crypto.randomUUID() });
   assert.equal(bodySchema.safeParse(body).success, false);
+});
+
+test("Centralized object formatter preserves original number, folder year, and protocol range", () => {
+  assert.equal(protocolRange(212, 214), "212–214");
+  assert.equal(protocolRange(215, 215), "215");
+  assert.equal(protocolRange(215, null), "215");
+  assert.equal(protocolRange(null, 215), null);
+
+  const indexed = {
+    name: "Интерагросервис",
+    number: "9",
+    folderYear: "2025",
+    protocols: "212–214",
+  };
+  assert.equal(objectTitle(indexed), "№ 9 — Интерагросервис");
+  assert.equal(objectMeta(indexed), "Папка 2025 · Прот. 212–214");
+  assert.equal(
+    objectLabel(indexed),
+    "№ 9 — Интерагросервис (Папка 2025 · Прот. 212–214)",
+  );
+
+  const manual = { name: "Ручной объект" };
+  assert.equal(objectTitle(manual), "Ручной объект");
+  assert.equal(objectMeta(manual), "");
+  assert.equal(objectLabel(manual), "Ручной объект");
+
+  const partial = { name: "Без протоколов", number: "4", folderYear: "2024" };
+  assert.equal(objectTitle(partial), "№ 4 — Без протоколов");
+  assert.equal(objectMeta(partial), "Папка 2024");
+  assert.equal(objectLabel(partial), "№ 4 — Без протоколов (Папка 2024)");
+
+  const b = blank();
+  const source = "a".repeat(64);
+  const objId = crypto.randomUUID();
+  b.customer = {
+    id: crypto.randomUUID(),
+    source,
+    ...indexed,
+  };
+  b.objects.push({ id: objId, source, ...indexed });
+  b.emails[0].items = select([], ["PROTOCOLS_WORD"], 2026, objId);
+  assert.ok(bodySchema.safeParse(b).success);
+  const text = summary(b);
+  assert.match(text, /^№ 9 — Интерагросервис \(Папка 2025 · Прот\. 212–214\)/);
+  assert.match(text, /\n2026\n• .* — № 9 — Интерагросервис \(Папка 2025 · Прот\. 212–214\)/);
 });

@@ -405,11 +405,32 @@ small {
 .mailhead span {
   margin-left: auto;
 }
+.picked > div {
+  min-width: 0;
+}
+.picked svg {
+  flex: none;
+}
 .picked b {
   display: block;
 }
 .picked button {
   margin-left: auto;
+  flex: none;
+}
+.object-meta {
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 450;
+}
+.summary-customer {
+  margin-bottom: 10px;
+}
+.summary-customer h3 {
+  margin-bottom: 2px;
+}
+.orderrow .object-meta {
+  margin-bottom: 5px;
 }
 .empty {
   display: grid;

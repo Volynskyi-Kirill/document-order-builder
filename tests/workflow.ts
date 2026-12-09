@@ -3,7 +3,14 @@ import { chromium, type Page } from "playwright-core";
 import { t } from "../src/config/text";
 import { catalog, presets, statuses } from "../src/config/catalog";
 import { draftKey, seal, type Choice } from "../src/lib/client";
-import { label, type RecordView } from "../src/lib/order";
+import {
+  label,
+  objectLabel,
+  objectMeta,
+  objectTitle,
+  summary,
+  type RecordView,
+} from "../src/lib/order";
 const base = process.env.TEST_URL || "http://localhost:3417";
 async function run() {
   const browser = await chromium.launch({
@@ -167,10 +174,38 @@ async function run() {
         ) <= 1,
         "restores scroll position after selecting object",
       );
+      const expectedRef = {
+        name: lastIndexed.name,
+        number: lastIndexed.num,
+        folderYear: lastIndexed.year || undefined,
+        protocols: lastIndexed.protocols,
+      };
+      const expectedTitle = objectTitle(expectedRef);
+      const expectedMeta = objectMeta(expectedRef);
+      const expectedObjectLabel = objectLabel({
+        ...expectedRef,
+        name: lastIndexed.object,
+      });
       await phone
         .locator(".picked b")
-        .getByText(lastIndexed.name, { exact: true })
+        .getByText(expectedTitle, { exact: true })
         .waitFor();
+      if (expectedMeta) {
+        await phone
+          .locator(".picked .object-meta")
+          .getByText(expectedMeta, { exact: true })
+          .waitFor();
+      }
+      await phone
+        .locator(".review .summary-customer h3")
+        .getByText(expectedTitle, { exact: true })
+        .waitFor();
+      const scopeOptionText = await phone
+        .getByRole("combobox", { name: t.scope })
+        .locator("option")
+        .nth(1)
+        .textContent();
+      assert.equal(scopeOptionText, expectedObjectLabel);
       await phone.getByRole("button", { name: t.clear, exact: true }).tap();
       await customerSearch.waitFor();
       await assertNoEditableFocus();
@@ -549,6 +584,83 @@ async function run() {
       .getByRole("alert")
       .getByText(t.orderMissing, { exact: true })
       .waitFor();
+
+    const firstIndexed = browseRows.find((choice) => choice.source);
+    if (firstIndexed) {
+      const expectedRef = {
+        name: firstIndexed.name,
+        number: firstIndexed.num,
+        folderYear: firstIndexed.year || undefined,
+        protocols: firstIndexed.protocols,
+      };
+      const expectedTitle = objectTitle(expectedRef);
+      const expectedMeta = objectMeta(expectedRef);
+      await phone.getByRole("button", { name: t.newOrder }).click();
+      await chooseObject.tap();
+      await folderYear
+        .locator("option", { hasText: t.allYears })
+        .waitFor({ state: "attached" });
+      if (defaultYear) await folderYear.selectOption("");
+      await phone
+        .locator(".choices button")
+        .filter({ hasText: firstIndexed.object })
+        .first()
+        .tap();
+      await phone
+        .locator(".picked b")
+        .getByText(expectedTitle, { exact: true })
+        .waitFor();
+      await phone.locator(".doc").first().click();
+      await phone.getByRole("button", { name: t.submit }).click();
+      await phone.getByText(t.created, { exact: true }).waitFor();
+      const indexedOrderId = new URL(phone.url()).hash.split("/")[1];
+      const indexedOrder: RecordView = await (
+        await phone.request.get("/api/order?id=" + indexedOrderId)
+      ).json();
+      assert.ok(summary(indexedOrder.body).includes(objectLabel(expectedRef)));
+      await phone
+        .locator(".pagehead h1")
+        .getByText(expectedTitle, { exact: true })
+        .waitFor();
+      if (expectedMeta) {
+        await phone
+          .locator(".pagehead .object-meta")
+          .getByText(expectedMeta, { exact: true })
+          .waitFor();
+      }
+      await pc.reload();
+      await pc
+        .locator(".orderrow h2")
+        .getByText(expectedTitle, { exact: true })
+        .first()
+        .waitFor();
+      await pc
+        .getByRole("button", {
+          name: new RegExp("№ " + indexedOrder.number + " ·"),
+        })
+        .click();
+      await pc
+        .locator(".pagehead h1")
+        .getByText(expectedTitle, { exact: true })
+        .waitFor();
+      await edit.click();
+      await phone
+        .locator(".picked b")
+        .getByText(expectedTitle, { exact: true })
+        .waitFor();
+      if (expectedMeta) {
+        await phone
+          .locator(".picked .object-meta")
+          .getByText(expectedMeta, { exact: true })
+          .waitFor();
+      }
+      await save.click();
+      await edit.waitFor();
+      await confirmDeletion(phone, true);
+      await phone
+        .getByRole("heading", { name: t.orders, exact: true })
+        .waitFor();
+    }
 
     await phone.getByRole("button", { name: t.logout }).click();
     await phone.getByRole("button", { name: t.login, exact: true }).waitFor();

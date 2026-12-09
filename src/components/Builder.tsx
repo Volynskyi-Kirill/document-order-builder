@@ -36,6 +36,7 @@ import {
   catalogItemIndex,
   initialSelection,
   selectionYear,
+  objectLabel,
   type Body,
   type DocumentSelection,
   type Email,
@@ -161,11 +162,20 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
       year: selectionYear(active.items, objectId, year),
     });
   }
+  function metadataFromChoice(c: Choice) {
+    return {
+      ...(c.num ? { number: c.num } : {}),
+      ...(c.year ? { folderYear: c.year } : {}),
+      ...(c.protocols ? { protocols: c.protocols } : {}),
+    };
+  }
   function customer(c: Choice) {
+    const meta = metadataFromChoice(c);
     const object = {
       id: crypto.randomUUID(),
       source: c.source,
       name: c.object,
+      ...meta,
     };
     const previous = b.objects.find(
       (entry) => b.customer.source && entry.source === b.customer.source,
@@ -190,6 +200,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
         id: c.id || crypto.randomUUID(),
         name: c.name,
         source: c.source,
+        ...meta,
       },
       objects,
     });
@@ -203,6 +214,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
       id: crypto.randomUUID(),
       source: c.source,
       name: c.object,
+      ...metadataFromChoice(c),
     };
     if (!existing) setBody({ ...b, objects: [...b.objects, o] });
     switchObject(o.id);
@@ -244,7 +256,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
               <SlidersHorizontal />
               {t.setup}
             </h2>
-            <Search pick={customer} customerName={b.customer.name} />
+            <Search pick={customer} customer={b.customer} />
             <div className="twocol fields">
               <label>
                 {t.recipient}
@@ -344,7 +356,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                   <option value="">{t.shared}</option>
                   {b.objects.map((o) => (
                     <option key={o.id} value={o.id}>
-                      {o.name}
+                      {objectLabel(o)}
                     </option>
                   ))}
                 </select>
