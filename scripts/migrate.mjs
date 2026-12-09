@@ -1,7 +1,10 @@
 import pg from "pg";
 import { readdir, readFile } from "node:fs/promises";
 const db = new pg.Client({
-  connectionString: process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL,
+  connectionString:
+    process.env.DIRECT_DATABASE_URL ||
+    process.env.DATABASE_URL_UNPOOLED ||
+    process.env.DATABASE_URL,
 });
 await db.connect();
 try {

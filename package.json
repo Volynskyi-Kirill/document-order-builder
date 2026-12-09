@@ -10,11 +10,13 @@
     "lint": "eslint src scripts tests",
     "test": "node --import tsx --test tests/*.test.ts && python3 -m unittest discover -s tests -p \"*_test.py\"",
     "test:e2e": "node --import tsx tests/workflow.ts",
-    "migrate": "node --env-file-if-exists=.env.local scripts/migrate.mjs",
-    "import:index": "node --env-file-if-exists=.env.local --import tsx scripts/import.ts",
+    "migrate": "node --env-file-if-exists=.env --env-file-if-exists=.env.local scripts/migrate.mjs",
+    "import:index": "node --env-file-if-exists=.env --env-file-if-exists=.env.local --import tsx scripts/import.ts",
     "test:import": "node tests/import-workflow.mjs"
   },
   "dependencies": {
+    "@neon/config": "^1.14.18",
+    "@neon/env": "^2.1.21",
     "lucide-react": "1.61.0",
     "next": "16.4.3",
     "pg": "8.23.1",

@@ -29,7 +29,10 @@ const data = z
   .object({ version: z.literal(1), entries: z.array(entry) })
   .parse(JSON.parse(await readFile(file, "utf8")));
 const db = new pg.Client({
-  connectionString: process.env.DIRECT_DATABASE_URL || process.env.DATABASE_URL,
+  connectionString:
+    process.env.DIRECT_DATABASE_URL ||
+    process.env.DATABASE_URL_UNPOOLED ||
+    process.env.DATABASE_URL,
 });
 await db.connect();
 try {

@@ -23,7 +23,7 @@ Open **http://localhost:3000**. Accounts are fixed to two roles. Choose a profil
 | Variable | Purpose |
 | --- | --- |
 | DATABASE_URL | PostgreSQL connection for the application. Use Neon's pooled URL with the supplied TLS settings. |
-| DIRECT_DATABASE_URL | Optional direct connection for migrations and imports. Defaults to DATABASE_URL. |
+| DATABASE_URL_UNPOOLED | Neon's direct connection for migrations and imports. An existing `DIRECT_DATABASE_URL` takes precedence. If neither is set, both scripts use `DATABASE_URL`. |
 | REQUESTER_PASSWORD_HASH | Salt and scrypt verifier for the requester. |
 | EXECUTOR_PASSWORD_HASH | Separate verifier for the executor. |
 | APP_ORIGIN | Set to the exact public HTTPS origin without a trailing slash behind a terminating proxy if request scheme or host differs. |
