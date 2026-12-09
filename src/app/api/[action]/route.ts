@@ -13,24 +13,57 @@ function present(row: RecordView, role: Role) {
   if (role === "requester") delete row.internal_note;
   return row;
 }
-export async function GET(req: NextRequest, ctx: Ctx) {
-  const { action } = await ctx.params,
-    q = req.nextUrl.searchParams;
-  const role = await identity();
-  if (!role) return json({}, 401);
-  if (action === "session") return json({ role, key: draftSecret(role) });
-  if (action === "search") {
-    const term = (q.get("q") ?? "").trim().slice(0, 400),
-      year = q.get("year") || "";
+async function searchCustomers(q: URLSearchParams) {
+  const term = (q.get("q") ?? "").trim().slice(0, 400);
+  const year = q.get("year") || "";
+  let stage: "session" | "query" = "session";
+  try {
+    if (!(await identity())) return json({}, 401);
+    stage = "query";
     const { rows } = await db.query(
       `WITH choices AS (
- SELECT s.id source, c.id,coalesce(c.name,meta->>'displayName') name,meta->>'displayName' object,meta->>'original' original,meta->>'year' year,meta->>'objectNumber' num,s.aliases FROM source_entries s LEFT JOIN customers c ON c.id=s.customer_id WHERE active
- UNION ALL SELECT null,c.id,c.name,c.name,null,'','',ARRAY[]::text[] FROM customers c WHERE NOT EXISTS (SELECT FROM source_entries s WHERE s.customer_id=c.id))
- SELECT * FROM choices WHERE ($2='' OR year=$2) AND (strpos(lower(concat_ws(' ',name,object,original,array_to_string(aliases,' '))),lower($1))>0 OR num=$1) ORDER BY (num=$1 AND $1<>'') DESC,(lower(name)=lower($1)) DESC,year DESC,name,source LIMIT 24`,
+        SELECT s.id AS source, c.id, COALESCE(c.name, s.meta->>'displayName') AS name,
+               s.meta->>'displayName' AS object, s.meta->>'original' AS original,
+               s.meta->>'year' AS year, s.meta->>'objectNumber' AS num, s.aliases
+        FROM source_entries s
+        LEFT JOIN customers c ON c.id = s.customer_id
+        WHERE s.active
+        UNION ALL
+        SELECT NULL, c.id, c.name, c.name, NULL, '', '', ARRAY[]::text[]
+        FROM customers c
+        WHERE NOT EXISTS (SELECT FROM source_entries s WHERE s.customer_id = c.id)
+      )
+      SELECT * FROM choices
+      WHERE ($2 = '' OR year = $2)
+        AND ($1 = '' OR num = $1 OR strpos(
+          lower(concat_ws(' ', name, object, original, array_to_string(aliases, ' '))),
+          lower($1)
+        ) > 0)
+      ORDER BY (num = $1 AND $1 <> '') DESC NULLS LAST,
+               (lower(name) = lower($1)) DESC, year DESC, name, source
+      LIMIT 24`,
       [term, year],
     );
     return json(rows);
+  } catch (error) {
+    const code = error instanceof Error && "code" in error ? error.code : null;
+    console.error("Customer search failed", {
+      stage,
+      code:
+        typeof code === "string" && /^[A-Z0-9_]{3,48}$/.test(code)
+          ? code
+          : "unknown",
+    });
+    return json({}, 503);
   }
+}
+export async function GET(req: NextRequest, ctx: Ctx) {
+  const { action } = await ctx.params,
+    q = req.nextUrl.searchParams;
+  if (action === "search") return searchCustomers(q);
+  const role = await identity();
+  if (!role) return json({}, 401);
+  if (action === "session") return json({ role, key: draftSecret(role) });
   if (action === "orders") {
     const offset = Math.max(0, Number(q.get("offset")) || 0);
     const { rows } = await db.query(

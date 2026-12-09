@@ -30,6 +30,10 @@ async function run() {
     }
     assert.equal((await phone.request.get("/api/orders")).status(), 401);
     await login(phone, "requester");
+    await phone.getByPlaceholder(t.find).waitFor();
+    const browse = await phone.request.get("/api/search?q=&year=");
+    assert.equal(browse.status(), 200);
+    assert.ok(Array.isArray(await browse.json()));
     await phone.getByPlaceholder(t.find).fill("Проверочный объект");
     await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
     const choose = phone.getByRole("button", {

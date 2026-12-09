@@ -1,5 +1,6 @@
 export default {
   experimental: { useTypeScriptCli: false, agentUpgrade: "security" },
+  logging: { incomingRequests: { ignore: [/^\/api\/search(?:\?|$)/] } },
   async headers() {
     return [
       {
