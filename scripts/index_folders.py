@@ -5,6 +5,7 @@ import json
 import os
 import re
 import stat
+import sys
 import tempfile
 from pathlib import Path
 
@@ -41,10 +42,10 @@ def parse(year, original):
 
 def directories(path):
     for entry in path.iterdir():
-        attrs = getattr(entry.lstat(), "st_file_attributes", 0)
-        if (not entry.name.startswith(".") and not entry.is_symlink() and
-            not attrs & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM | stat.FILE_ATTRIBUTE_REPARSE_POINT)
-            and entry.is_dir()):
+        info = entry.lstat()
+        attrs = getattr(info, "st_file_attributes", 0)
+        if (not entry.name.startswith(".") and stat.S_ISDIR(info.st_mode)
+            and not attrs & (stat.FILE_ATTRIBUTE_HIDDEN | stat.FILE_ATTRIBUTE_SYSTEM | stat.FILE_ATTRIBUTE_REPARSE_POINT)):
             yield entry
 
 
@@ -52,13 +53,19 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("--out", type=Path, default=Path("private/customer-index.json"))
-    parser.add_argument("--dry-run", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--dry-run", action="store_true")
+    mode.add_argument("--stdout", action="store_true", help="Write only the fresh JSON snapshot")
     args = parser.parse_args()
     if args.out.resolve().is_relative_to(args.root.resolve()):
         parser.error("Choose an output path outside the source archive")
     rows = [parse(y.name, obj.name) for y in directories(args.root)
             if re.fullmatch(r"[0-9]{4}", y.name) for obj in directories(y)]
     rows.sort(key=lambda r: r["path"])
+    snapshot = dict(version=1, entries=rows)
+    if args.stdout:
+        json.dump(snapshot, sys.stdout, ensure_ascii=False, indent=2)
+        return
     previous = json.loads(args.out.read_text(encoding="utf-8"))["entries"] if args.out.exists() else []
     old = {r["id"]: r for r in previous}
     new = {r["id"]: r for r in rows}
@@ -69,7 +76,7 @@ def main():
     if not args.dry_run:
         args.out.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=args.out.parent, delete=False) as f:
-            json.dump(dict(version=1, entries=rows), f, ensure_ascii=False, indent=2)
+            json.dump(snapshot, f, ensure_ascii=False, indent=2)
         os.replace(f.name, args.out)
 
 

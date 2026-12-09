@@ -24,6 +24,7 @@ Open **http://localhost:3000**. Accounts are fixed to two roles. Choose a profil
 | --- | --- |
 | DATABASE_URL | PostgreSQL connection for the application. Use Neon's pooled URL with the supplied TLS settings. |
 | DATABASE_URL_UNPOOLED | Neon's direct connection for migrations and imports. An existing `DIRECT_DATABASE_URL` takes precedence. If neither is set, both scripts use `DATABASE_URL`. |
+| ARCHIVE_PATH | Path to the archive root for `make index` and `make index-dry`. |
 | REQUESTER_PASSWORD_HASH | Salt and scrypt verifier for the requester. |
 | EXECUTOR_PASSWORD_HASH | Separate verifier for the executor. |
 | APP_ORIGIN | Set to the exact public HTTPS origin without a trailing slash behind a terminating proxy if request scheme or host differs. |
@@ -63,21 +64,25 @@ A service worker caches a public offline notice. Open forms support offline edit
 - Expand **Дополнительно** for a custom document and note. Add an item note in the preview or general instructions at the end. Use **Копировать заказ** for a WhatsApp summary.
 - Requester edits save a previous requirements snapshot, advance the order version and set **Требует уточнения**. A concurrent change raises a conflict. Reopen the current order before editing again. Executors have private notes, completion checkboxes and status controls, including **Отправлен**.
 
-## Windows filesystem index
+## Index and synchronize the filesystem archive
+
+Run these commands from the repository root on Linux or WSL with GNU Make, `flock` (from util-linux), Node.js and Python available. They work from zsh. Install dependencies and run `npm run migrate` once for a new database before the first import. Set the archive root once in `.env.local` and quote the value to preserve spaces.
+
+```dotenv
+ARCHIVE_PATH="/mnt/d/IMPORTANT/ПАПА РАБОТА/Д_ЭТЛ_Протоколы-замеров"
+```
+
+```sh
+make index      # Scan, validate, and synchronize. Use for the first import and each update.
+make index-dry  # Preview the same synchronization.
+make help       # List commands.
+```
+
+A successful `make index` publishes `private/customer-index.json` and creates its directory if needed. The dry run rolls back the database transaction and leaves the saved index alone. Both commands summarize scanned, added, updated, unchanged and newly inactive entries, plus the total number of parsing warnings. The saved JSON includes each warning alongside its folder.
 
 The scanner reads immediate customer directories inside four-digit year directories. It skips files, dot directories, Windows hidden/system entries and reparse points. It retains the exact folder spelling, annotation and relative path. The stable ID is SHA-256 of the UTF-8 relative path using a forward slash. A rename is a new entry. Parsing is heuristic: an isolated final number can be a protocol or part of a name. Inspect warnings and original names when ambiguous. A scan that cannot read the archive fails before replacing the previous snapshot.
 
-From PowerShell in this repository:
-
-```powershell
-$archive = 'D:\IMPORTANT\ПАПА РАБОТА\Д_ЭТЛ_Протоколы-замеров'
-py -3 scripts/index_folders.py "$archive" --dry-run
-py -3 scripts/index_folders.py "$archive" --out private/customer-index.json
-npm run import:index -- private/customer-index.json --dry-run
-npm run import:index -- private/customer-index.json
-```
-
-The scanner compares with its last output and reports added, changed and missing metadata. The importer validates the JSON, authenticates with the configured Postgres credentials and applies one transaction. Repeating an unchanged import writes zero entries. Folders absent from a **full snapshot of this archive** become inactive. A dry run executes the comparison and rolls back. Confirm the snapshot covers all intended years before applying. Store private exports and local configuration in the ignored `private/` directory. The deployed app never scans the archive.
+Each run checks the archive path and database connection before scanning. It imports only the fresh scan. Missing folders become inactive, and repeating an unchanged import writes zero entries. An empty scan is always rejected. If more than half of the active entries from any year are missing, the import stops. For intentional bulk removals, verify the mounted archive and run `ALLOW_ARCHIVE_SHRINK=1 make index-dry` followed by `ALLOW_ARCHIVE_SHRINK=1 make index`. On the first import, verify all intended years are present because the database has no prior entries for comparison.
 
 ### Explicit aliases and customer associations
 
@@ -107,6 +112,6 @@ npm test
 npm run build
 ```
 
-Unit tests use Node and Python (`python3` on PATH). On Windows run the Python portion with `py -3 -m unittest discover -s tests -p "*_test.py"`. For the import integration suite, set `TEST_DATABASE_URL` to a disposable database and run `npm run test:import`. It creates an isolated schema and a temporary synthetic filesystem, tests dry-run and repeat imports, and removes its fixtures.
+Unit tests use Node and Python (`python3` on PATH). On Windows run the Python portion with `py -3 -m unittest discover -s tests -p "*_test.py"`. For the import integration suite on Linux or WSL, set `TEST_DATABASE_URL` to a disposable database and run `npm run test:import`. It exercises both Makefile targets against an isolated schema and temporary archive, then removes its fixtures.
 
 For browser tests, start a migrated **test instance** with the two test password verifiers. Set `TEST_URL` to its origin, `TEST_REQUESTER_PASSWORD` and `TEST_EXECUTOR_PASSWORD` to the corresponding passwords, and `CHROMIUM_PATH` to an installed Chrome/Chromium executable. Run `npm run test:e2e`. This creates synthetic orders and exercises separate requester and executor browser sessions at phone, tablet and desktop widths. Local production-mode browser tests use the loopback secure-context exception.
