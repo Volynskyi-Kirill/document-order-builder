@@ -80,6 +80,8 @@ make index-dry  # Preview the same synchronization.
 make help       # List commands.
 ```
 
+To run `make index` manually from Windows without opening a WSL shell, use [scripts/sync-index.cmd](scripts/sync-index.cmd) (which invokes [scripts/sync-index.sh](scripts/sync-index.sh) in the `Ubuntu` WSL distribution, loads `nvm` if installed, uses `.env.local`, prints the summary and exit status, and keeps the window open). A desktop shortcut **«Бюро — синхронизация»** can be created pointing to `cmd.exe /c "\\wsl.localhost\Ubuntu\home\kyrylo\projects\pet\father-work\D_O_B\scripts\sync-index.cmd"` with working directory `%USERPROFILE%`.
+
 A successful `make index` publishes `private/customer-index.json` and creates its directory if needed. The dry run rolls back the database transaction and leaves the saved index alone. Both commands summarize scanned, added, updated, unchanged and newly inactive entries, plus the total number of parsing warnings. The saved JSON includes each warning alongside its folder.
 
 The scanner reads immediate customer directories inside four-digit year directories. It skips files, dot directories, Windows hidden/system entries and reparse points. It retains the exact folder spelling, annotation and relative path. The stable ID is SHA-256 of the UTF-8 relative path using a forward slash. A rename is a new entry. Parsing is heuristic: an isolated final number can be a protocol or part of a name. Inspect warnings and original names when ambiguous. A scan that cannot read the archive fails before replacing the previous snapshot.
