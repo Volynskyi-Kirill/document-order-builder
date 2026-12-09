@@ -1,4 +1,14 @@
 import { t } from "../config/text";
+
+export class ApiError extends Error {
+  constructor(
+    readonly status: number,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
 export async function api<T>(action: string, body?: unknown): Promise<T> {
   const res = await fetch("/api/" + action, {
     cache: "no-store",
@@ -15,7 +25,8 @@ export async function api<T>(action: string, body?: unknown): Promise<T> {
   if (res.status === 401 && action !== "login" && action !== "session")
     window.dispatchEvent(new Event("bureau-session-ended"));
   if (!res.ok)
-    throw Error(
+    throw new ApiError(
+      res.status,
       res.status === 409
         ? t.conflict
         : res.status === 401

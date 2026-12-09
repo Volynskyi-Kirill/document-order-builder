@@ -494,6 +494,14 @@ small {
 .orderrow h2 svg {
   margin-left: auto;
 }
+.delete-order {
+  color: #943d3d;
+  border-color: #e6caca;
+}
+.delete-order:hover:not(:disabled) {
+  background: #fcf3f3;
+  border-color: #cc9090;
+}
 .textbtn {
   background: transparent;
   border: 0;

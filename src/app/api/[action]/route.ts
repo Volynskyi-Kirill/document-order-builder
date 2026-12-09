@@ -117,6 +117,29 @@ const work = z.object({
   completed: z.array(z.uuid()).max(9000),
   internal_note: z.string().max(6000),
 });
+
+async function deleteOrder(id: string) {
+  const client = await db.connect();
+  try {
+    await client.query("BEGIN");
+    // Take the same row lock as edits before removing any revisions.
+    const order = await client.query(
+      "SELECT id FROM orders WHERE id=$1 FOR UPDATE",
+      [id],
+    );
+    if (order.rowCount) {
+      await client.query("DELETE FROM revisions WHERE order_id=$1", [id]);
+      await client.query("DELETE FROM orders WHERE id=$1", [id]);
+    }
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  } finally {
+    client.release();
+  }
+}
+
 export async function POST(req: NextRequest, ctx: Ctx) {
   const origin = req.headers.get("origin");
   const expected =
@@ -141,6 +164,12 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (!role) return json({}, 401);
     if (action === "logout") {
       await logout();
+      return json({});
+    }
+    if (action === "delete-order") {
+      if (role !== "requester" && role !== "executor") return json({}, 403);
+      const { id } = z.object({ id: z.uuid() }).parse(input);
+      await deleteOrder(id);
       return json({});
     }
     if (action === "work") {

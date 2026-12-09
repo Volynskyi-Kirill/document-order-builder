@@ -7,8 +7,9 @@ import {
   Mail,
   Pencil,
   ClipboardList,
+  Trash2,
 } from "lucide-react";
-import { api } from "../lib/client";
+import { api, ApiError } from "../lib/client";
 import {
   summary,
   label,
@@ -136,17 +137,23 @@ export function Detail({
     async function load() {
       try {
         const row = await api<RecordView>("order?id=" + id);
-        if (live) {
+        if (live && !dirty) {
           setRecord(row);
           setNote(row.internal_note || "");
         }
       } catch (e) {
-        if (live) setError((e as Error).message);
+        if (!live) return;
+        if (e instanceof ApiError && e.status === 404) {
+          setRecord(null);
+          setError(t.orderMissing);
+        } else if (!dirty) {
+          setError((e as Error).message);
+        }
       }
     }
     if (!dirty && !busy) void load();
     const timer = setInterval(() => {
-      if (!dirty && !busy) void load();
+      if (!busy) void load();
     }, 15000);
     return () => {
       live = false;
@@ -180,7 +187,20 @@ export function Detail({
       setSaving(false);
     }
   }
-  if (!r) return <p>{err || t.loading}</p>;
+  async function removeOrder() {
+    if (busy || !window.confirm(t.deleteOrderConfirm)) return;
+    setSaving(true);
+    setError("");
+    try {
+      await api("delete-order", { id });
+      back();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setSaving(false);
+    }
+  }
+  if (!r) return <p role={err ? "alert" : undefined}>{err || t.loading}</p>;
   return (
     <>
       <button className="textbtn" onClick={back}>
@@ -273,7 +293,7 @@ export function Detail({
             </>
           )}
           {role === "requester" && (
-            <button onClick={() => edit(r.body, r.version)}>
+            <button disabled={busy} onClick={() => edit(r.body, r.version)}>
               <Pencil />
               {t.edit}
             </button>
@@ -290,6 +310,14 @@ export function Detail({
           >
             <Copy />
             {t.copy}
+          </button>
+          <button
+            className="delete-order"
+            disabled={busy}
+            onClick={removeOrder}
+          >
+            <Trash2 />
+            {t.deleteOrder}
           </button>
         </aside>
       </div>

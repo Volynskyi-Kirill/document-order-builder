@@ -57,7 +57,7 @@ async function run() {
         ),
       ["", ...years],
     );
-    await folderYear.selectOption("");
+    if (defaultYear) await folderYear.selectOption("");
     const indexedCount = browseRows.filter((choice) => choice.source).length;
     await phone
       .locator(".choices")
@@ -106,6 +106,17 @@ async function run() {
     await phone.getByText(t.created, { exact: true }).waitFor();
     const id = new URL(phone.url()).hash.split("/")[1];
     assert.ok(id);
+    const requestDelete = (page: Page, orderId: string, origin = base) =>
+      page.request.post("/api/delete-order", {
+        headers: { Origin: origin },
+        data: { id: orderId },
+      });
+    assert.equal((await requestDelete(pc, id)).status(), 401);
+    assert.equal(
+      (await requestDelete(phone, id, "https://example.invalid")).status(),
+      403,
+    );
+    assert.equal((await requestDelete(phone, "invalid")).status(), 400);
     const get = async (page: Page): Promise<RecordView> =>
       (await page.request.get("/api/order?id=" + id)).json();
     const row = await get(phone);
@@ -218,11 +229,81 @@ async function run() {
       [2, 2],
     );
     assert.equal(advanced.body.emails[1].items[0].note, "Отдельно");
+
+    async function confirmDeletion(page: Page, accept: boolean) {
+      const dialogEvent = page.waitForEvent("dialog");
+      const click = page
+        .getByRole("button", { name: t.deleteOrder, exact: true })
+        .click();
+      const dialog = await dialogEvent;
+      assert.equal(dialog.type(), "confirm");
+      assert.equal(dialog.message(), t.deleteOrderConfirm);
+      if (accept) await dialog.accept();
+      else await dialog.dismiss();
+      await click;
+    }
+
+    async function assertDeleted(order: RecordView) {
+      for (const page of [phone, pc]) {
+        assert.equal(
+          (await page.request.get("/api/order?id=" + order.id)).status(),
+          404,
+        );
+        const history = await page.request.get("/api/orders");
+        assert.equal(history.status(), 200);
+        assert.ok(
+          !((await history.json()) as RecordView[]).some(
+            ({ id }) => id === order.id,
+          ),
+        );
+        const search = await page.request.get(
+          "/api/search?" +
+            new URLSearchParams({
+              q: order.body.customer.name,
+            }),
+        );
+        assert.equal(search.status(), 200);
+        assert.ok(
+          ((await search.json()) as Choice[]).some(
+            ({ id }) => id === order.body.customer.id,
+          ),
+        );
+      }
+    }
+
+    await confirmDeletion(phone, false);
+    assert.equal(
+      (await phone.request.get("/api/order?id=" + advanced.id)).status(),
+      200,
+    );
+    await confirmDeletion(phone, true);
+    await phone.getByRole("heading", { name: t.orders, exact: true }).waitFor();
+    await assertDeleted(advanced);
+    assert.equal((await requestDelete(phone, advanced.id)).status(), 200);
+
+    const remaining = await get(pc);
+    assert.equal(remaining.id, id);
+    assert.ok(remaining.revisions?.length);
+    assert.ok(remaining.completed.length);
+    await phone
+      .getByRole("button", { name: new RegExp("№ " + row.number + " ·") })
+      .click();
+    await phone
+      .getByRole("button", { name: t.deleteOrder, exact: true })
+      .waitFor();
+    await confirmDeletion(pc, true);
+    await pc.getByRole("heading", { name: t.orders, exact: true }).waitFor();
+    await assertDeleted(remaining);
+    await phone
+      .getByRole("alert")
+      .getByText(t.orderMissing, { exact: true })
+      .waitFor();
+
     await phone.getByRole("button", { name: t.logout }).click();
     await phone.getByRole("button", { name: t.login, exact: true }).waitFor();
     assert.equal((await phone.request.get("/api/orders")).status(), 401);
     console.log(
-      "Passed requester/executor workflow, authorization, retries, conflicts, draft restoration and five viewport sizes.",
+      "Passed requester/executor workflow, deletion from both roles, authorization, retries, conflicts, draft restoration and five viewport sizes.",
     );
   } finally {
     await browser.close();
