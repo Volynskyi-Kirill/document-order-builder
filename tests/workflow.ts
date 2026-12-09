@@ -108,6 +108,7 @@ async function run() {
     const availableYears = await phone.request.get("/api/search-years");
     assert.equal(availableYears.status(), 200);
     const { years, defaultYear } = await availableYears.json();
+    const openedScroll = await phone.evaluate(() => window.scrollY);
     await chooseObject.tap();
     await assertNoEditableFocus();
     const folderYear = phone.getByRole("combobox", {
@@ -141,18 +142,34 @@ async function run() {
       .locator(".choices")
       .getByText(`${t.objectMatches}: ${indexedCount}`, { exact: true })
       .waitFor();
-    const firstIndexed = browseRows.find((choice) => choice.source);
-    if (firstIndexed) {
-      await phone
+    const lastIndexed = [...browseRows]
+      .reverse()
+      .find((choice) => choice.source);
+    if (lastIndexed) {
+      const option = phone
         .locator(".choices button")
-        .filter({ hasText: firstIndexed.object })
-        .first()
-        .tap();
+        .filter({ hasText: lastIndexed.object })
+        .first();
+      await option.scrollIntoViewIfNeeded();
+      await phone.evaluate(() => {
+        if (window.scrollY === 0) window.scrollTo(0, 300);
+      });
+      assert.ok(
+        (await phone.evaluate(() => window.scrollY)) > openedScroll,
+        "scrolled down before selecting object",
+      );
+      await option.tap();
       await customerSearch.waitFor({ state: "hidden" });
       await assertNoEditableFocus();
+      assert.ok(
+        Math.abs(
+          (await phone.evaluate(() => window.scrollY)) - openedScroll,
+        ) <= 1,
+        "restores scroll position after selecting object",
+      );
       await phone
         .locator(".picked b")
-        .getByText(firstIndexed.name, { exact: true })
+        .getByText(lastIndexed.name, { exact: true })
         .waitFor();
       await phone.getByRole("button", { name: t.clear, exact: true }).tap();
       await customerSearch.waitFor();

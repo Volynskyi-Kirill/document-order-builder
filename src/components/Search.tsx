@@ -1,5 +1,12 @@
 "use client";
-import { Fragment, useEffect, useId, useRef, useState } from "react";
+import {
+  Fragment,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import { Search as Glass, Plus, Building2, ChevronDown } from "lucide-react";
 import { api, type Choice } from "../lib/client";
 import { t } from "../config/text";
@@ -22,6 +29,8 @@ export function Search({
   const panelId = useId();
   const triggerRef = useRef<HTMLButtonElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
+  const openedScrollY = useRef<number | null>(null);
+  const restoreScrollY = useRef<number | null>(null);
   const year =
     selectedYear !== undefined &&
     (selectedYear === "" || folderYears?.years.includes(selectedYear))
@@ -67,9 +76,17 @@ export function Search({
       clearTimeout(timer);
     };
   }, [query, year, open, folderYears]);
+  useLayoutEffect(() => {
+    if (open || restoreScrollY.current === null) return;
+    const top = restoreScrollY.current;
+    restoreScrollY.current = null;
+    window.scrollTo(0, top);
+  }, [open]);
   function closeSearch() {
     searchRef.current?.blur();
     triggerRef.current?.focus({ preventScroll: true });
+    restoreScrollY.current = openedScrollY.current;
+    openedScrollY.current = null;
     setQuery("");
     setOpen(false);
   }
@@ -78,6 +95,7 @@ export function Search({
       closeSearch();
       return;
     }
+    openedScrollY.current = window.scrollY;
     triggerRef.current?.focus({ preventScroll: true });
     setFolderYears(undefined);
     setChoices(null);
