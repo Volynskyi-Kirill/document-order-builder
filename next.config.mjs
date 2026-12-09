@@ -1,5 +1,5 @@
 export default {
-  experimental: { useTypeScriptCli: false },
+  experimental: { useTypeScriptCli: false, agentUpgrade: "security" },
   async headers() {
     return [
       {
