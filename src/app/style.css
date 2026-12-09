@@ -58,7 +58,7 @@ summary svg {
   flex-shrink: 0;
 }
 :focus-visible {
-  outline: 3px solid #649337;
+  outline: 2px solid rgba(100, 147, 55, 0.75);
   outline-offset: 2px;
 }
 .bar {
@@ -252,6 +252,17 @@ textarea,
   color: var(--ink);
   font-size: 16px;
   font-weight: 450;
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+.searchbox:focus-within {
+  outline: none;
+  border-color: #649337;
+  box-shadow: 0 0 0 3px rgba(100, 147, 55, 0.16);
 }
 textarea {
   resize: vertical;
@@ -265,8 +276,14 @@ textarea {
 }
 .searchbox input {
   border: 0;
+  min-height: 43px;
   padding: 8px 0;
   background: transparent;
+}
+.searchbox input:focus,
+.searchbox input:focus-visible {
+  outline: none;
+  box-shadow: none;
 }
 .advanced {
   border-top: 1px solid var(--border);
