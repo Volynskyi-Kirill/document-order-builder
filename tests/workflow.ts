@@ -14,6 +14,8 @@ async function run() {
     const mobile = await browser.newContext({
       baseURL: base,
       viewport: { width: 390, height: 844 },
+      isMobile: true,
+      hasTouch: true,
     });
     const desktop = await browser.newContext({
       baseURL: base,
@@ -32,7 +34,73 @@ async function run() {
     assert.equal((await phone.request.get("/api/orders")).status(), 401);
     await login(phone, "requester");
     const customerSearch = phone.getByPlaceholder(t.find);
-    await customerSearch.waitFor();
+    const chooseObject = phone.getByRole("button", {
+      name: t.chooseObject,
+      exact: true,
+    });
+    const assertNoEditableFocus = async () => {
+      assert.equal(
+        await phone.evaluate(() =>
+          document.activeElement?.matches(
+            "input, textarea, [contenteditable='true']",
+          ),
+        ),
+        false,
+      );
+    };
+    const cancelPicker = phone
+      .locator(".choices")
+      .getByRole("button", { name: t.cancel, exact: true });
+    await chooseObject.waitFor();
+    for (const width of [320, 360, 390, 430]) {
+      await phone.setViewportSize({ width, height: 844 });
+      await chooseObject.tap();
+      await customerSearch.waitFor();
+      await assertNoEditableFocus();
+      assert.equal(await chooseObject.getAttribute("aria-expanded"), "true");
+      assert.ok(
+        await phone.locator(".builder-head .draft").evaluate((badge) => {
+          const text = [...badge.childNodes].find(
+            (node) => node.nodeType === Node.TEXT_NODE,
+          )!;
+          const range = document.createRange();
+          range.selectNode(text);
+          const style = getComputedStyle(badge);
+          return (
+            style.flexShrink === "0" && range.getClientRects().length === 1
+          );
+        }),
+        `draft badge at ${width}px`,
+      );
+      assert.ok(
+        await phone.evaluate(() => {
+          const panel = document
+            .querySelector(".choices")!
+            .getBoundingClientRect();
+          const search = document
+            .querySelector(".choices .searchbox")!
+            .getBoundingClientRect();
+          return (
+            document.documentElement.scrollWidth <= innerWidth &&
+            search.left >= panel.left + 3 &&
+            search.right <= panel.right - 3 &&
+            search.top >= panel.top + 3 &&
+            search.bottom <= panel.bottom - 3
+          );
+        }),
+        `picker fit at ${width}px`,
+      );
+      await customerSearch.tap();
+      assert.ok(
+        await customerSearch.evaluate(
+          (input) => input === document.activeElement,
+        ),
+      );
+      await cancelPicker.tap();
+      await customerSearch.waitFor({ state: "hidden" });
+      await assertNoEditableFocus();
+    }
+    await phone.setViewportSize({ width: 390, height: 844 });
     const browse = await phone.request.get("/api/search?q=&year=");
     assert.equal(browse.status(), 200);
     const browseRows = (await browse.json()) as Choice[];
@@ -40,7 +108,8 @@ async function run() {
     const availableYears = await phone.request.get("/api/search-years");
     assert.equal(availableYears.status(), 200);
     const { years, defaultYear } = await availableYears.json();
-    await customerSearch.click();
+    await chooseObject.tap();
+    await assertNoEditableFocus();
     const folderYear = phone.getByRole("combobox", {
       name: t.yearFilter,
       exact: true,
@@ -57,19 +126,59 @@ async function run() {
         ),
       ["", ...years],
     );
-    if (defaultYear) await folderYear.selectOption("");
+    if (defaultYear) {
+      const yearCount = browseRows.filter(
+        (choice) => choice.source && choice.year === defaultYear,
+      ).length;
+      await phone
+        .locator(".choices")
+        .getByText(`${t.objectMatches}: ${yearCount}`, { exact: true })
+        .waitFor();
+      await folderYear.selectOption("");
+    }
     const indexedCount = browseRows.filter((choice) => choice.source).length;
     await phone
       .locator(".choices")
       .getByText(`${t.objectMatches}: ${indexedCount}`, { exact: true })
       .waitFor();
+    const firstIndexed = browseRows.find((choice) => choice.source);
+    if (firstIndexed) {
+      await phone
+        .locator(".choices button")
+        .filter({ hasText: firstIndexed.object })
+        .first()
+        .tap();
+      await customerSearch.waitFor({ state: "hidden" });
+      await assertNoEditableFocus();
+      await phone
+        .locator(".picked b")
+        .getByText(firstIndexed.name, { exact: true })
+        .waitFor();
+      await phone.getByRole("button", { name: t.clear, exact: true }).tap();
+      await customerSearch.waitFor();
+      await assertNoEditableFocus();
+    }
     await customerSearch.fill("Проверочный объект");
     assert.equal(await folderYear.inputValue(), "");
     await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
+    await customerSearch.waitFor({ state: "hidden" });
+    await assertNoEditableFocus();
+    await phone
+      .locator(".picked b")
+      .getByText("Проверочный объект", { exact: true })
+      .waitFor();
+    await phone.getByRole("button", { name: t.clear, exact: true }).tap();
+    await customerSearch.waitFor();
+    await assertNoEditableFocus();
+    await cancelPicker.tap();
     await phone.getByText(t.objects, { exact: true }).click();
-    await phone.getByRole("button", { name: t.addObject }).click();
+    await phone.getByRole("button", { name: t.addObject }).tap();
+    await customerSearch.waitFor();
+    await assertNoEditableFocus();
     await phone.getByPlaceholder(t.find).fill("Один объект");
     await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
+    await customerSearch.waitFor({ state: "hidden" });
+    await assertNoEditableFocus();
     await phone.getByText(t.objects, { exact: true }).click();
     const choose = phone.getByRole("button", {
       name: presets[0].name,
@@ -268,6 +377,7 @@ async function run() {
     );
     assert.equal((await get(phone)).status, "SENT");
     await phone.getByRole("button", { name: t.newOrder }).click();
+    await chooseObject.tap();
     await phone.getByPlaceholder(t.find).fill("Заказчик с объектами");
     await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
     await phone.getByText(t.objects, { exact: true }).click();

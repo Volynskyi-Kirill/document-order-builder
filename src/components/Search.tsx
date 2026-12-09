@@ -177,7 +177,7 @@ export function Search({
               {!year && choices[index - 1]?.year !== c.year && (
                 <h3 className="choice-year">{c.year || t.manualLabel}</h3>
               )}
-              <button onClick={() => choose(c)}>
+              <button type="button" onClick={() => choose(c)}>
                 {c.num ? (
                   <strong className="choice-number">
                     {t.number} {c.num}
@@ -198,6 +198,7 @@ export function Search({
           ))}
           {query.trim() && (
             <button
+              type="button"
               onClick={() =>
                 choose({
                   id: null,
@@ -214,7 +215,9 @@ export function Search({
               {t.manual} «{query.trim()}»
             </button>
           )}
-          <button onClick={closeSearch}>{t.cancel}</button>
+          <button type="button" onClick={closeSearch}>
+            {t.cancel}
+          </button>
         </div>
       )}
     </div>

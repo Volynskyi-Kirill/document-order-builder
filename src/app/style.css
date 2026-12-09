@@ -498,6 +498,9 @@ small {
 .choices .searchbox svg {
   flex: none;
 }
+.choices label {
+  margin-top: 0;
+}
 .choices button {
   margin-top: 0;
   justify-content: flex-start;
