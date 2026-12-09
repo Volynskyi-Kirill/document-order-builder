@@ -1,0 +1,200 @@
+import { NextRequest, NextResponse } from "next/server";
+import { z } from "zod";
+import { db, identity, login, logout, draftSecret } from "@/lib/server";
+import { bodySchema, type Body, type Role, type RecordView } from "@/lib/order";
+import { statuses } from "@/config/catalog";
+type Ctx = { params: Promise<{ action: string }> };
+const json = (data: unknown, status = 200) =>
+  NextResponse.json(data, {
+    status,
+    headers: { "Cache-Control": "private, no-store", Vary: "Cookie" },
+  });
+function present(row: RecordView, role: Role) {
+  if (role === "requester") delete row.internal_note;
+  return row;
+}
+export async function GET(req: NextRequest, ctx: Ctx) {
+  const { action } = await ctx.params,
+    q = req.nextUrl.searchParams;
+  const role = await identity();
+  if (!role) return json({}, 401);
+  if (action === "session") return json({ role, key: draftSecret(role) });
+  if (action === "search") {
+    const term = (q.get("q") ?? "").trim().slice(0, 400),
+      year = q.get("year") || "";
+    const { rows } = await db.query(
+      `WITH choices AS (
+ SELECT s.id source, c.id,coalesce(c.name,meta->>'displayName') name,meta->>'displayName' object,meta->>'original' original,meta->>'year' year,meta->>'objectNumber' num,s.aliases FROM source_entries s LEFT JOIN customers c ON c.id=s.customer_id WHERE active
+ UNION ALL SELECT null,c.id,c.name,c.name,null,'','',ARRAY[]::text[] FROM customers c WHERE NOT EXISTS (SELECT FROM source_entries s WHERE s.customer_id=c.id))
+ SELECT * FROM choices WHERE ($2='' OR year=$2) AND (strpos(lower(concat_ws(' ',name,object,original,array_to_string(aliases,' '))),lower($1))>0 OR num=$1) ORDER BY (num=$1 AND $1<>'') DESC,(lower(name)=lower($1)) DESC,year DESC,name,source LIMIT 24`,
+      [term, year],
+    );
+    return json(rows);
+  }
+  if (action === "orders") {
+    const offset = Math.max(0, Number(q.get("offset")) || 0);
+    const { rows } = await db.query(
+      "SELECT * FROM orders ORDER BY number DESC LIMIT 25 OFFSET $1",
+      [offset],
+    );
+    return json(rows.map((r) => present(r, role)));
+  }
+  if (action === "order" && z.uuid().safeParse(q.get("id")).success) {
+    const {
+      rows: [row],
+    } = await db.query("SELECT * FROM orders WHERE id=$1", [q.get("id")]);
+    if (!row) return json({}, 404);
+    row.revisions = (
+      await db.query(
+        "SELECT version,body,changed FROM revisions WHERE order_id=$1 ORDER BY version DESC",
+        [row.id],
+      )
+    ).rows;
+    return json(present(row, role));
+  }
+  return json({}, 404);
+}
+const work = z.object({
+  id: z.uuid(),
+  version: z.number().int(),
+  status: z.enum(Object.keys(statuses) as [keyof typeof statuses]),
+  completed: z.array(z.uuid()).max(9000),
+  internal_note: z.string().max(6000),
+});
+export async function POST(req: NextRequest, ctx: Ctx) {
+  const origin = req.headers.get("origin");
+  const expected =
+    process.env.APP_ORIGIN ||
+    req.nextUrl.protocol + "//" + req.headers.get("host");
+  if (!origin || origin !== expected) return json({}, 403);
+  if (!req.headers.get("content-type")?.startsWith("application/json"))
+    return json({}, 415);
+  const { action } = await ctx.params;
+  try {
+    const input = await req.json();
+    if (action === "login") {
+      const p = z
+        .object({
+          role: z.enum(["requester", "executor"]),
+          password: z.string().max(500),
+        })
+        .parse(input);
+      return json({}, (await login(p.role, p.password)) ? 200 : 401);
+    }
+    const role = await identity();
+    if (!role) return json({}, 401);
+    if (action === "logout") {
+      await logout();
+      return json({});
+    }
+    if (action === "work") {
+      if (role !== "executor") return json({}, 403);
+      const p = work.parse(input);
+      const result = await db.query(
+        `UPDATE orders SET status=$1,completed=$2,internal_note=$3,version=version+1 WHERE id=$4 AND version=$5 AND $2::uuid[] <@ ARRAY(SELECT (i->>'id')::uuid FROM jsonb_array_elements(body->'emails') e,jsonb_array_elements(e->'items') i) RETURNING id`,
+        [p.status, p.completed, p.internal_note, p.id, p.version],
+      );
+      return json({}, result.rowCount ? 200 : 409);
+    }
+    if (action !== "save") return json({}, 404);
+    if (role !== "requester") return json({}, 403);
+    const { body, version } = z
+      .object({
+        body: bodySchema,
+        version: z.number().int().positive().nullable(),
+      })
+      .parse(input);
+    const client = await db.connect();
+    try {
+      await client.query("BEGIN");
+      const customer = body.customer;
+      if (customer.source) {
+        const {
+          rows: [entry],
+        } = await client.query(
+          "SELECT customer_id FROM source_entries WHERE id=$1 FOR UPDATE",
+          [customer.source],
+        );
+        if (!entry) throw new Error("Unknown source");
+        if (entry.customer_id) customer.id = entry.customer_id;
+      }
+      await client.query(
+        "INSERT INTO customers VALUES($1,$2) ON CONFLICT DO NOTHING",
+        [customer.id, customer.name],
+      );
+      if (customer.source)
+        await client.query(
+          "UPDATE source_entries SET customer_id=$1 WHERE id=$2 AND customer_id IS NULL",
+          [customer.id, customer.source],
+        );
+      let success = false;
+      if (version === null) {
+        const result = await client.query(
+          "INSERT INTO orders(id,body) VALUES($1,$2) ON CONFLICT DO NOTHING",
+          [body.id, body],
+        );
+        success =
+          !!result.rowCount ||
+          !!(
+            await client.query(
+              "SELECT FROM orders WHERE id=$1 AND body=$2::jsonb",
+              [body.id, body],
+            )
+          ).rowCount;
+      } else {
+        const {
+          rows: [old],
+        } = await client.query(
+          "SELECT body,completed FROM orders WHERE id=$1 AND version=$2 FOR UPDATE",
+          [body.id, version],
+        );
+        if (old) {
+          await client.query(
+            "INSERT INTO revisions(order_id,version,body) VALUES($1,$2,$3)",
+            [body.id, version, old.body],
+          );
+          const unchanged = new Set<string>();
+          const previous = old.body as Body;
+          for (const e of body.emails) {
+            const prior = previous.emails.find((x) => x.id === e.id);
+            for (const i of e.items) {
+              const p = prior?.items.find((x) => x.id === i.id);
+              if (
+                p &&
+                Object.keys(i).every(
+                  (k) => i[k as keyof typeof i] === p[k as keyof typeof i],
+                ) &&
+                previous.customer.id === customer.id
+              )
+                unchanged.add(i.id);
+            }
+          }
+          await client.query(
+            "UPDATE orders SET body=$1,completed=$2,status='CLARIFY',version=version+1 WHERE id=$3",
+            [
+              body,
+              old.completed.filter((id: string) => unchanged.has(id)),
+              body.id,
+            ],
+          );
+          success = true;
+        }
+      }
+      await client.query(success ? "COMMIT" : "ROLLBACK");
+      return json({ id: body.id }, success ? 200 : 409);
+    } catch (e) {
+      await client.query("ROLLBACK");
+      throw e;
+    } finally {
+      client.release();
+    }
+  } catch (e) {
+    if (e instanceof z.ZodError || e instanceof SyntaxError)
+      return json({}, 400);
+    console.error(
+      "Order service failure",
+      e instanceof Error ? e.name : "unknown",
+    );
+    return json({}, 503);
+  }
+}

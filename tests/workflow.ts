@@ -1,0 +1,200 @@
+import assert from "node:assert/strict";
+import { chromium, type Page } from "playwright-core";
+import { t } from "../src/config/text";
+import { presets, statuses } from "../src/config/catalog";
+import type { RecordView } from "../src/lib/order";
+const base = process.env.TEST_URL || "http://localhost:3417";
+async function run() {
+  const browser = await chromium.launch({
+    executablePath: process.env.CHROMIUM_PATH,
+    headless: true,
+  });
+  try {
+    const mobile = await browser.newContext({
+      baseURL: base,
+      viewport: { width: 390, height: 844 },
+    });
+    const desktop = await browser.newContext({
+      baseURL: base,
+      viewport: { width: 1440, height: 960 },
+    });
+    const phone = await mobile.newPage(),
+      pc = await desktop.newPage();
+    async function login(page: Page, role: "requester" | "executor") {
+      await page.goto(base);
+      await page.getByRole("button", { name: t[role], exact: true }).click();
+      await page
+        .getByLabel(t.password)
+        .fill(process.env["TEST_" + role.toUpperCase() + "_PASSWORD"]!);
+      await page.getByRole("button", { name: t.login, exact: true }).click();
+    }
+    assert.equal((await phone.request.get("/api/orders")).status(), 401);
+    await login(phone, "requester");
+    await phone.getByPlaceholder(t.find).fill("Проверочный объект");
+    await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
+    const choose = phone.getByRole("button", {
+      name: presets[0].name,
+      exact: true,
+    });
+    await choose.click();
+    await choose.click();
+    await phone.getByLabel(t.year, { exact: true }).selectOption("2025");
+    await phone.locator(".doc").nth(2).click();
+    await phone.locator(".doc").nth(4).click();
+    await phone.reload();
+    await phone.locator(".line").nth(5).waitFor();
+    for (const width of [360, 390, 430, 768, 1440]) {
+      await phone.setViewportSize({ width, height: 844 });
+      assert.ok(
+        await phone.evaluate(
+          () => document.documentElement.scrollWidth <= innerWidth,
+        ),
+        "overflow " + width,
+      );
+      assert.ok(
+        await phone.evaluate(() =>
+          Array.from(document.querySelectorAll("section,aside,main,div")).every(
+            (el) =>
+              el.scrollHeight <= el.clientHeight + 1 ||
+              !["auto", "scroll"].includes(getComputedStyle(el).overflowY),
+          ),
+        ),
+        "nested scroll " + width,
+      );
+    }
+    await phone.setViewportSize({ width: 390, height: 844 });
+    await mobile.setOffline(true);
+    await phone.getByRole("button", { name: t.submit }).click();
+    await phone.locator(".review").getByRole("alert").waitFor();
+    assert.equal(new URL(phone.url()).hash, "");
+    await mobile.setOffline(false);
+    await phone.getByRole("button", { name: t.submit }).click();
+    await phone.getByText(t.created, { exact: true }).waitFor();
+    const id = new URL(phone.url()).hash.split("/")[1];
+    assert.ok(id);
+    const get = async (page: Page): Promise<RecordView> =>
+      (await page.request.get("/api/order?id=" + id)).json();
+    const row = await get(phone);
+    assert.equal(row.body.emails[0].items.length, 6);
+    assert.equal(
+      (
+        await phone.request.post("/api/work", {
+          headers: { Origin: base },
+          data: {},
+        })
+      ).status(),
+      403,
+    );
+    assert.equal(
+      (
+        await phone.request.post("/api/save", {
+          headers: { Origin: base },
+          data: { body: row.body, version: null },
+        })
+      ).status(),
+      200,
+    );
+    await login(pc, "executor");
+    await pc
+      .getByRole("button", { name: new RegExp("№ " + row.number + " ·") })
+      .click();
+    await pc.getByRole("checkbox").first().click();
+    await pc.waitForFunction(
+      () =>
+        document.querySelector<HTMLInputElement>("input[type=checkbox]")
+          ?.checked,
+    );
+    await pc.getByLabel(t.status, { exact: true }).selectOption("READY");
+    await pc.getByText(t.saved, { exact: true }).waitFor();
+    await pc.waitForFunction(
+      () => document.querySelector("select")?.value === "READY",
+    );
+    await pc.getByLabel(t.internal).fill("Внутренняя запись");
+    await pc.getByRole("button", { name: t.save }).click();
+    await pc.waitForFunction(
+      () => document.querySelector("textarea")?.disabled === false,
+    );
+    await phone.reload();
+    await phone.getByText(statuses.READY, { exact: true }).waitFor();
+    const processed = await get(phone);
+    assert.equal(processed.completed.length, 1);
+    assert.equal(processed.internal_note, undefined);
+    assert.equal(
+      (
+        await phone.request.post("/api/save", {
+          headers: { Origin: base },
+          data: { body: row.body, version: row.version },
+        })
+      ).status(),
+      409,
+    );
+    await phone.getByRole("button", { name: t.edit }).click();
+    await phone.getByLabel(t.instructions).fill("Обновлено");
+    await phone.getByRole("button", { name: t.save }).click();
+    await phone.getByText(t.changed, { exact: false }).waitFor();
+    assert.equal((await get(pc)).status, "CLARIFY");
+    await pc.reload();
+    await pc.getByLabel(t.status, { exact: true }).selectOption("SENT");
+    await pc.waitForFunction(
+      () => document.querySelector("select")?.value === "SENT",
+    );
+    assert.equal((await get(phone)).status, "SENT");
+    await phone.getByRole("button", { name: t.newOrder }).click();
+    await phone.getByPlaceholder(t.find).fill("Заказчик с объектами");
+    await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
+    await phone.getByText(t.objects, { exact: true }).click();
+    for (const name of ["Цех А", "Цех Б"]) {
+      await phone.getByRole("button", { name: t.addObject }).click();
+      await phone.getByPlaceholder(t.find).fill(name);
+      await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
+      await phone
+        .getByRole("button", { name: presets[1].name, exact: true })
+        .click();
+    }
+    await phone.getByLabel(new RegExp(t.scope)).selectOption("");
+    await phone
+      .getByRole("button", { name: presets[2].name, exact: true })
+      .click();
+    await phone.getByRole("button", { name: t.addEmail }).click();
+    await phone.getByText(new RegExp(t.custom)).click();
+    await phone.getByLabel(t.name, { exact: true }).fill("Бирки");
+    await phone
+      .locator("details")
+      .filter({ has: phone.getByLabel(t.name, { exact: true }) })
+      .getByLabel(t.note, { exact: true })
+      .fill("Отдельно");
+    await phone.getByRole("button", { name: t.add, exact: true }).click();
+    await phone.getByRole("button", { name: t.submit }).click();
+    await phone.getByText(t.created, { exact: true }).waitFor();
+    const advanced: RecordView = await (
+      await pc.request.get(
+        "/api/order?id=" + new URL(phone.url()).hash.split("/")[1],
+      )
+    ).json();
+    assert.deepEqual(
+      advanced.body.emails.map((email) => email.items.length),
+      [6, 1],
+    );
+    assert.deepEqual(
+      advanced.body.objects.map(
+        (o) =>
+          advanced.body.emails[0].items.filter((i) => i.objectId === o.id)
+            .length,
+      ),
+      [2, 2],
+    );
+    assert.equal(advanced.body.emails[1].items[0].note, "Отдельно");
+    await phone.getByRole("button", { name: t.logout }).click();
+    await phone.getByRole("button", { name: t.login, exact: true }).waitFor();
+    assert.equal((await phone.request.get("/api/orders")).status(), 401);
+    console.log(
+      "Passed requester/executor workflow, authorization, retries, conflicts, draft restoration and five viewport sizes.",
+    );
+  } finally {
+    await browser.close();
+  }
+}
+run().catch((e) => {
+  console.error(e);
+  process.exitCode = 1;
+});
