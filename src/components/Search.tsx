@@ -1,6 +1,6 @@
 "use client";
-import { Fragment, useEffect, useState } from "react";
-import { Search as Glass, Plus, Building2 } from "lucide-react";
+import { Fragment, useEffect, useId, useRef, useState } from "react";
+import { Search as Glass, Plus, Building2, ChevronDown } from "lucide-react";
 import { api, type Choice } from "../lib/client";
 import { t } from "../config/text";
 
@@ -8,10 +8,10 @@ type FolderYears = { years: string[]; defaultYear: string };
 
 export function Search({
   pick,
-  label,
+  customerName,
 }: {
   pick: (c: Choice) => void;
-  label: string;
+  customerName?: string;
 }) {
   const [query, setQuery] = useState(""),
     [folderYears, setFolderYears] = useState<FolderYears>(),
@@ -19,6 +19,9 @@ export function Search({
     [open, setOpen] = useState(false),
     [choices, setChoices] = useState<Choice[] | null>(null),
     [fail, setFailed] = useState(false);
+  const panelId = useId();
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const searchRef = useRef<HTMLInputElement>(null);
   const year =
     selectedYear !== undefined &&
     (selectedYear === "" || folderYears?.years.includes(selectedYear))
@@ -64,46 +67,76 @@ export function Search({
       clearTimeout(timer);
     };
   }, [query, year, open, folderYears]);
-  function openSearch() {
-    if (open) return;
+  function closeSearch() {
+    searchRef.current?.blur();
+    triggerRef.current?.focus({ preventScroll: true });
+    setQuery("");
+    setOpen(false);
+  }
+  function toggleSearch() {
+    if (open) {
+      closeSearch();
+      return;
+    }
+    triggerRef.current?.focus({ preventScroll: true });
     setFolderYears(undefined);
     setChoices(null);
     setFailed(false);
     setOpen(true);
   }
   function choose(c: Choice) {
+    closeSearch();
     pick(c);
-    setQuery("");
-    setOpen(false);
   }
+  const trigger = (
+    <button
+      type="button"
+      className={customerName === "" ? "customer-picker-trigger" : undefined}
+      ref={triggerRef}
+      aria-expanded={open}
+      aria-controls={open ? panelId : undefined}
+      onClick={toggleSearch}
+    >
+      {customerName === undefined && <Plus aria-hidden />}
+      {customerName === "" && <Building2 aria-hidden />}
+      {customerName === undefined
+        ? t.addObject
+        : customerName
+          ? t.clear
+          : t.chooseObject}
+      {customerName === "" && <ChevronDown aria-hidden />}
+    </button>
+  );
   return (
-    <div>
-      <label>
-        {label}
-        <span className="searchbox">
-          <Glass size={18} />
-          <input
-            placeholder={t.find}
-            value={query}
-            maxLength={400}
-            onFocus={openSearch}
-            onChange={(e) => {
-              setQuery(e.target.value);
-              setChoices(null);
-            }}
-          />
-        </span>
-      </label>
+    <div className="customer-picker">
+      {customerName ? (
+        <div className="picked">
+          <Building2 aria-hidden />
+          <div>
+            <small>{t.customer}</small>
+            <b>{customerName}</b>
+          </div>
+          {trigger}
+        </div>
+      ) : (
+        <>
+          {customerName === "" && (
+            <span className="customer-picker-label">{t.customer}</span>
+          )}
+          {trigger}
+        </>
+      )}
       {open && (
-        <div className="choices">
+        <div className="choices" id={panelId}>
           <label>
             {t.yearFilter}
             <select
               disabled={!folderYears}
               value={year}
               onChange={(e) => {
-                setSelectedYear(e.target.value);
-                setChoices(null);
+                const next = e.target.value;
+                setSelectedYear(next);
+                if (next !== year) setChoices(null);
               }}
             >
               <option value="">
@@ -116,6 +149,22 @@ export function Search({
               ))}
             </select>
           </label>
+          <div className="searchbox">
+            <Glass size={18} aria-hidden />
+            <input
+              ref={searchRef}
+              type="search"
+              enterKeyHint="search"
+              aria-label={t.find}
+              placeholder={t.find}
+              value={query}
+              maxLength={400}
+              onChange={(e) => {
+                setQuery(e.target.value);
+                setChoices(null);
+              }}
+            />
+          </div>
           {fail && <p>{t.indexFail}</p>}
           {choices && (
             <p className="choice-count" role="status">
@@ -165,7 +214,7 @@ export function Search({
               {t.manual} «{query.trim()}»
             </button>
           )}
-          <button onClick={() => setOpen(false)}>{t.cancel}</button>
+          <button onClick={closeSearch}>{t.cancel}</button>
         </div>
       )}
     </div>

@@ -14,7 +14,6 @@ import {
   FilePenLine,
   ChevronRight,
   Layers,
-  Building2,
   Send,
 } from "lucide-react";
 import {
@@ -74,8 +73,6 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
     [selection, setSelection] = useState(() =>
       initialSelection(b, currentYear),
     ),
-    [changingCustomer, setChangingCustomer] = useState(false),
-    [adding, setAddingObject] = useState(false),
     [custom, setCustomName] = useState(""),
     [note, setCustomNote] = useState(""),
     [busy, setSaving] = useState(false),
@@ -197,7 +194,6 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
       objects,
     });
     switchObject(selected?.id ?? null);
-    setChangingCustomer(false);
   }
   function addObject(c: Choice) {
     const existing = b.objects.find((o) =>
@@ -210,7 +206,6 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
     };
     if (!existing) setBody({ ...b, objects: [...b.objects, o] });
     switchObject(o.id);
-    setAddingObject(false);
   }
   async function submit() {
     if (!bodySchema.safeParse(b).success) {
@@ -231,7 +226,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
   if (!ready) return <p>{t.loading}</p>;
   return (
     <>
-      <header className="pagehead">
+      <header className="pagehead builder-head">
         <div>
           <p className="eyebrow">{t.private}</p>
           <h1>{initial ? t.edit : t.newOrder}</h1>
@@ -249,20 +244,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
               <SlidersHorizontal />
               {t.setup}
             </h2>
-            {b.customer.name && !changingCustomer ? (
-              <div className="picked">
-                <Building2 />
-                <div>
-                  <small>{t.customer}</small>
-                  <b>{b.customer.name}</b>
-                </div>
-                <button onClick={() => setChangingCustomer(true)}>
-                  {t.clear}
-                </button>
-              </div>
-            ) : (
-              <Search pick={customer} label={t.customer} />
-            )}
+            <Search pick={customer} customerName={b.customer.name} />
             <div className="twocol fields">
               <label>
                 {t.recipient}
@@ -350,11 +332,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                   </button>
                 )}
               </div>
-              <button onClick={() => setAddingObject(!adding)}>
-                <Plus />
-                {t.addObject}
-              </button>
-              {adding && <Search pick={addObject} label={t.object} />}
+              <Search pick={addObject} />
             </details>
             {b.objects.length > 0 && (
               <label>

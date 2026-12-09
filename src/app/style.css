@@ -118,6 +118,13 @@ summary svg {
   gap: 15px;
   margin-bottom: 26px;
 }
+.builder-head > div {
+  min-width: 0;
+}
+.builder-head .draft {
+  flex: none;
+  white-space: nowrap;
+}
 .eyebrow {
   font-size: 11px !important;
   text-transform: uppercase;
@@ -457,14 +464,42 @@ small {
   width: 100%;
   margin-top: 16px;
 }
+.customer-picker-label {
+  display: block;
+  margin-bottom: 6px;
+  color: #354b41;
+  font-size: 13px;
+  font-weight: 640;
+}
+.customer-picker-trigger {
+  width: 100%;
+  justify-content: flex-start;
+  border-color: #cbd4c8;
+}
+.customer-picker-trigger svg:last-child {
+  margin-left: auto;
+}
+.customer-picker-trigger[aria-expanded="true"] svg:last-child {
+  transform: rotate(180deg);
+}
 .choices {
   display: grid;
-  gap: 4px;
-  padding: 10px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  margin-top: 8px;
+  padding: 12px;
+  border: 1px solid #e1e8da;
   background: #f5f7f0;
   border-radius: 10px;
 }
+.choices .searchbox {
+  margin-block: 4px;
+}
+.choices .searchbox svg {
+  flex: none;
+}
 .choices button {
+  margin-top: 0;
   justify-content: flex-start;
   text-align: left;
 }
@@ -636,5 +671,15 @@ button:disabled {
   }
   .barinner:has(nav) {
     padding-bottom: 7px;
+  }
+}
+@media (max-width: 430px) {
+  .builder-head {
+    align-items: flex-start;
+    flex-wrap: wrap;
+    gap: 8px 12px;
+  }
+  .builder-head > div {
+    flex: 1 1 190px;
   }
 }
