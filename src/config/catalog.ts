@@ -86,7 +86,7 @@ export const presets = [
   { name: "Бухгалтерия PDF", icon: "sheet", ids: ["ACCOUNTING_PDF_STAMPED"] },
 ] satisfies { name: string; icon: string; ids: DocId[] }[];
 export const recipients = {
-  father: "Папе",
+  father: "fop.vdv",
   katya: "Кате",
   customer: "Заказчику",
   other: "Другой получатель",

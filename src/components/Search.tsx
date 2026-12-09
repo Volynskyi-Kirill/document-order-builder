@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Search as Glass, Plus, Building2 } from "lucide-react";
 import { api, type Choice } from "../lib/client";
 import { t } from "../config/text";
@@ -17,7 +17,7 @@ export function Search({
     [folderYears, setFolderYears] = useState<FolderYears>(),
     [selectedYear, setSelectedYear] = useState<string>(),
     [open, setOpen] = useState(false),
-    [choices, setChoices] = useState<Choice[]>([]),
+    [choices, setChoices] = useState<Choice[] | null>(null),
     [fail, setFailed] = useState(false);
   const year =
     selectedYear !== undefined &&
@@ -54,7 +54,7 @@ export function Search({
           .catch(() => {
             if (live) {
               setFailed(true);
-              setChoices([]);
+              setChoices(null);
             }
           }),
       query ? 140 : 0,
@@ -67,7 +67,7 @@ export function Search({
   function openSearch() {
     if (open) return;
     setFolderYears(undefined);
-    setChoices([]);
+    setChoices(null);
     setFailed(false);
     setOpen(true);
   }
@@ -89,7 +89,7 @@ export function Search({
             onFocus={openSearch}
             onChange={(e) => {
               setQuery(e.target.value);
-              setChoices([]);
+              setChoices(null);
             }}
           />
         </span>
@@ -103,7 +103,7 @@ export function Search({
               value={year}
               onChange={(e) => {
                 setSelectedYear(e.target.value);
-                setChoices([]);
+                setChoices(null);
               }}
             >
               <option value="">
@@ -117,16 +117,35 @@ export function Search({
             </select>
           </label>
           {fail && <p>{t.indexFail}</p>}
-          {choices.map((c) => (
-            <button key={c.source || c.id} onClick={() => choose(c)}>
-              <Building2 size={16} />
-              <span>
-                {c.name}
-                <small>
-                  {[c.year, c.original].filter(Boolean).join(" · ")}
-                </small>
-              </span>
-            </button>
+          {choices && (
+            <p className="choice-count" role="status">
+              {t.objectMatches}:{" "}
+              {choices.filter((choice) => choice.source).length}
+            </p>
+          )}
+          {choices?.map((c, index) => (
+            <Fragment key={c.source || c.id}>
+              {!year && choices[index - 1]?.year !== c.year && (
+                <h3 className="choice-year">{c.year || t.manualLabel}</h3>
+              )}
+              <button onClick={() => choose(c)}>
+                {c.num ? (
+                  <strong className="choice-number">
+                    {t.number} {c.num}
+                  </strong>
+                ) : (
+                  <Building2 size={16} />
+                )}
+                <span>
+                  {c.object}
+                  <small>
+                    {[c.name !== c.object && c.name, c.original]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </small>
+                </span>
+              </button>
+            </Fragment>
           ))}
           {query.trim() && (
             <button

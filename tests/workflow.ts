@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright-core";
 import { t } from "../src/config/text";
 import { presets, statuses } from "../src/config/catalog";
+import type { Choice } from "../src/lib/client";
 import type { RecordView } from "../src/lib/order";
 const base = process.env.TEST_URL || "http://localhost:3417";
 async function run() {
@@ -34,7 +35,8 @@ async function run() {
     await customerSearch.waitFor();
     const browse = await phone.request.get("/api/search?q=&year=");
     assert.equal(browse.status(), 200);
-    assert.ok(Array.isArray(await browse.json()));
+    const browseRows = (await browse.json()) as Choice[];
+    assert.ok(Array.isArray(browseRows));
     const availableYears = await phone.request.get("/api/search-years");
     assert.equal(availableYears.status(), 200);
     const { years, defaultYear } = await availableYears.json();
@@ -56,6 +58,11 @@ async function run() {
       ["", ...years],
     );
     await folderYear.selectOption("");
+    const indexedCount = browseRows.filter((choice) => choice.source).length;
+    await phone
+      .locator(".choices")
+      .getByText(`${t.objectMatches}: ${indexedCount}`, { exact: true })
+      .waitFor();
     await customerSearch.fill("Проверочный объект");
     assert.equal(await folderYear.inputValue(), "");
     await phone.getByRole("button", { name: new RegExp(t.manual) }).click();

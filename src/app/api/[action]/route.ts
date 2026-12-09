@@ -1,9 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { db, identity, login, logout, draftSecret } from "@/lib/server";
+import type { Choice } from "@/lib/client";
 import { bodySchema, type Body, type Role, type RecordView } from "@/lib/order";
 import { statuses } from "@/config/catalog";
 type Ctx = { params: Promise<{ action: string }> };
+const naturalOrder = new Intl.Collator("ru", { numeric: true });
 const json = (data: unknown, status = 200) =>
   NextResponse.json(data, {
     status,
@@ -34,7 +36,7 @@ async function searchCustomers(q: URLSearchParams, yearsOnly: boolean) {
         defaultYear: years.includes(configured) ? configured : (years[0] ?? ""),
       });
     }
-    const { rows } = await db.query(
+    const { rows } = await db.query<Choice>(
       `WITH choices AS (
         SELECT s.id AS source, c.id, COALESCE(c.name, s.meta->>'displayName') AS name,
                s.meta->>'displayName' AS object, s.meta->>'original' AS original,
@@ -52,11 +54,16 @@ async function searchCustomers(q: URLSearchParams, yearsOnly: boolean) {
         AND ($1 = '' OR num = $1 OR strpos(
           lower(concat_ws(' ', name, object, original, array_to_string(aliases, ' '))),
           lower($1)
-        ) > 0)
-      ORDER BY (num = $1 AND $1 <> '') DESC NULLS LAST,
-               (lower(name) = lower($1)) DESC, year DESC, name, source
-      LIMIT 24`,
+        ) > 0)`,
       [term, year],
+    );
+    rows.sort(
+      (a, b) =>
+        naturalOrder.compare(b.year, a.year) ||
+        Number(!a.num) - Number(!b.num) ||
+        naturalOrder.compare(a.num ?? "", b.num ?? "") ||
+        naturalOrder.compare(a.object, b.object) ||
+        (a.source ?? a.id ?? "").localeCompare(b.source ?? b.id ?? ""),
     );
     return json(rows);
   } catch (error) {

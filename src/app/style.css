@@ -468,6 +468,18 @@ small {
   justify-content: flex-start;
   text-align: left;
 }
+.choice-count,
+.choice-year {
+  margin: 4px 0;
+  font-size: 13px;
+  font-weight: 650;
+}
+.choice-number {
+  flex: none;
+  max-width: 35%;
+  color: #3b5838;
+  font-variant-numeric: tabular-nums;
+}
 .orderrow {
   display: block;
   text-align: left;
