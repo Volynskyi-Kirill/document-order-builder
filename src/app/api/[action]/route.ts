@@ -13,13 +13,27 @@ function present(row: RecordView, role: Role) {
   if (role === "requester") delete row.internal_note;
   return row;
 }
-async function searchCustomers(q: URLSearchParams) {
+async function searchCustomers(q: URLSearchParams, yearsOnly: boolean) {
   const term = (q.get("q") ?? "").trim().slice(0, 400);
   const year = q.get("year") || "";
   let stage: "session" | "query" = "session";
   try {
     if (!(await identity())) return json({}, 401);
     stage = "query";
+    if (yearsOnly) {
+      const { rows } = await db.query<{ year: string }>(
+        `SELECT DISTINCT meta->>'year' AS year
+         FROM source_entries
+         WHERE active AND meta->>'year' ~ '^[0-9]{4}$'
+         ORDER BY year DESC`,
+      );
+      const years = rows.map(({ year }) => year);
+      const configured = process.env.DEFAULT_FOLDER_YEAR?.trim() ?? "";
+      return json({
+        years,
+        defaultYear: years.includes(configured) ? configured : (years[0] ?? ""),
+      });
+    }
     const { rows } = await db.query(
       `WITH choices AS (
         SELECT s.id AS source, c.id, COALESCE(c.name, s.meta->>'displayName') AS name,
@@ -48,6 +62,7 @@ async function searchCustomers(q: URLSearchParams) {
   } catch (error) {
     const code = error instanceof Error && "code" in error ? error.code : null;
     console.error("Customer search failed", {
+      operation: yearsOnly ? "years" : "results",
       stage,
       code:
         typeof code === "string" && /^[A-Z0-9_]{3,48}$/.test(code)
@@ -60,7 +75,8 @@ async function searchCustomers(q: URLSearchParams) {
 export async function GET(req: NextRequest, ctx: Ctx) {
   const { action } = await ctx.params,
     q = req.nextUrl.searchParams;
-  if (action === "search") return searchCustomers(q);
+  if (action === "search" || action === "search-years")
+    return searchCustomers(q, action === "search-years");
   const role = await identity();
   if (!role) return json({}, 401);
   if (action === "session") return json({ role, key: draftSecret(role) });

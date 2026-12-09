@@ -3,6 +3,9 @@ import { useEffect, useState } from "react";
 import { Search as Glass, Plus, Building2 } from "lucide-react";
 import { api, type Choice } from "../lib/client";
 import { t } from "../config/text";
+
+type FolderYears = { years: string[]; defaultYear: string };
+
 export function Search({
   pick,
   label,
@@ -11,12 +14,33 @@ export function Search({
   label: string;
 }) {
   const [query, setQuery] = useState(""),
-    [year, setYear] = useState(""),
+    [folderYears, setFolderYears] = useState<FolderYears>(),
+    [selectedYear, setSelectedYear] = useState<string>(),
     [open, setOpen] = useState(false),
     [choices, setChoices] = useState<Choice[]>([]),
     [fail, setFailed] = useState(false);
+  const year =
+    selectedYear !== undefined &&
+    (selectedYear === "" || folderYears?.years.includes(selectedYear))
+      ? selectedYear
+      : (folderYears?.defaultYear ?? "");
+
   useEffect(() => {
     if (!open) return;
+    let live = true;
+    api<FolderYears>("search-years")
+      .then((options) => {
+        if (live) setFolderYears(options);
+      })
+      .catch(() => {
+        if (live) setFailed(true);
+      });
+    return () => {
+      live = false;
+    };
+  }, [open]);
+  useEffect(() => {
+    if (!open || !folderYears) return;
     let live = true;
     const timer = setTimeout(
       () =>
@@ -33,13 +57,20 @@ export function Search({
               setChoices([]);
             }
           }),
-      140,
+      query ? 140 : 0,
     );
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [query, year, open]);
+  }, [query, year, open, folderYears]);
+  function openSearch() {
+    if (open) return;
+    setFolderYears(undefined);
+    setChoices([]);
+    setFailed(false);
+    setOpen(true);
+  }
   function choose(c: Choice) {
     pick(c);
     setQuery("");
@@ -55,7 +86,7 @@ export function Search({
             placeholder={t.find}
             value={query}
             maxLength={400}
-            onFocus={() => setOpen(true)}
+            onFocus={openSearch}
             onChange={(e) => {
               setQuery(e.target.value);
               setChoices([]);
@@ -67,12 +98,23 @@ export function Search({
         <div className="choices">
           <label>
             {t.yearFilter}
-            <input
-              type="number"
-              placeholder={t.allYears}
+            <select
+              disabled={!folderYears}
               value={year}
-              onChange={(e) => setYear(e.target.value)}
-            />
+              onChange={(e) => {
+                setSelectedYear(e.target.value);
+                setChoices([]);
+              }}
+            >
+              <option value="">
+                {folderYears || fail ? t.allYears : t.loading}
+              </option>
+              {folderYears?.years.map((option) => (
+                <option key={option} value={option}>
+                  {option}
+                </option>
+              ))}
+            </select>
           </label>
           {fail && <p>{t.indexFail}</p>}
           {choices.map((c) => (

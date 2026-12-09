@@ -30,11 +30,34 @@ async function run() {
     }
     assert.equal((await phone.request.get("/api/orders")).status(), 401);
     await login(phone, "requester");
-    await phone.getByPlaceholder(t.find).waitFor();
+    const customerSearch = phone.getByPlaceholder(t.find);
+    await customerSearch.waitFor();
     const browse = await phone.request.get("/api/search?q=&year=");
     assert.equal(browse.status(), 200);
     assert.ok(Array.isArray(await browse.json()));
-    await phone.getByPlaceholder(t.find).fill("Проверочный объект");
+    const availableYears = await phone.request.get("/api/search-years");
+    assert.equal(availableYears.status(), 200);
+    const { years, defaultYear } = await availableYears.json();
+    await customerSearch.click();
+    const folderYear = phone.getByRole("combobox", {
+      name: t.yearFilter,
+      exact: true,
+    });
+    await folderYear
+      .locator("option", { hasText: t.allYears })
+      .waitFor({ state: "attached" });
+    assert.equal(await folderYear.inputValue(), defaultYear);
+    assert.deepEqual(
+      await folderYear
+        .locator("option")
+        .evaluateAll((options) =>
+          options.map((option) => (option as HTMLOptionElement).value),
+        ),
+      ["", ...years],
+    );
+    await folderYear.selectOption("");
+    await customerSearch.fill("Проверочный объект");
+    assert.equal(await folderYear.inputValue(), "");
     await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
     const choose = phone.getByRole("button", {
       name: presets[0].name,

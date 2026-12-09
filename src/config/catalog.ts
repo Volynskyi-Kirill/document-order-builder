@@ -1,3 +1,5 @@
+export const MIN_DOCUMENT_YEAR = 2024;
+
 export const groups = {
   protocol: "Протоколы",
   account: "Бухгалтерия",

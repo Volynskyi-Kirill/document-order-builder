@@ -18,6 +18,7 @@ import {
   Send,
 } from "lucide-react";
 import {
+  MIN_DOCUMENT_YEAR,
   catalog,
   docIds,
   formats,
@@ -54,10 +55,12 @@ const icons = {
   contract: FilePenLine,
 };
 export function Builder({ draftKey, initial, version, finish }: Props) {
+  const currentYear = new Date().getFullYear();
+  const maxDocumentYear = currentYear + 1;
   const [b, setBody] = useState<Body>(() => initial || blank()),
     [copied, setCopied] = useState(false),
     [ready, setReady] = useState(false),
-    [year, setYear] = useState(new Date().getFullYear()),
+    [selectedYear, setYear] = useState(currentYear),
     [email, setEmail] = useState(0),
     [obj, setObject] = useState<string | null>(null),
     [changingCustomer, setChangingCustomer] = useState(false),
@@ -66,6 +69,12 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
     [note, setCustomNote] = useState(""),
     [busy, setSaving] = useState(false),
     [err, setError] = useState("");
+  const year =
+    Number.isInteger(selectedYear) &&
+    selectedYear >= MIN_DOCUMENT_YEAR &&
+    selectedYear <= maxDocumentYear
+      ? selectedYear
+      : currentYear;
   const key = "bureau-draft-" + (initial?.id || "new"),
     active = b.emails[email] || b.emails[0],
     count = b.emails.reduce((sum, e) => sum + e.items.length, 0);
@@ -241,8 +250,8 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
                   onChange={(event) => setYear(Number(event.target.value))}
                 >
                   {Array.from(
-                    { length: new Date().getFullYear() - 1898 },
-                    (_, index) => new Date().getFullYear() + 1 - index,
+                    { length: maxDocumentYear - MIN_DOCUMENT_YEAR + 1 },
+                    (_, index) => maxDocumentYear - index,
                   ).map((value) => (
                     <option key={value} value={value}>
                       {value}

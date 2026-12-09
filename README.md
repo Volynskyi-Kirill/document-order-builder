@@ -25,6 +25,7 @@ Open **http://localhost:3000**. Accounts are fixed to two roles. Choose a profil
 | DATABASE_URL | PostgreSQL connection for the application. Use Neon's pooled URL with the supplied TLS settings. |
 | DATABASE_URL_UNPOOLED | Neon's direct connection for migrations and imports. An existing `DIRECT_DATABASE_URL` takes precedence. If neither is set, both scripts use `DATABASE_URL`. |
 | ARCHIVE_PATH | Path to the archive root for `make index` and `make index-dry`. |
+| DEFAULT_FOLDER_YEAR | Optional initial customer-search folder year, for example `2026`. |
 | REQUESTER_PASSWORD_HASH | Salt and scrypt verifier for the requester. |
 | EXECUTOR_PASSWORD_HASH | Separate verifier for the executor. |
 | APP_ORIGIN | Set to the exact public HTTPS origin without a trailing slash behind a terminating proxy if request scheme or host differs. |
@@ -59,6 +60,7 @@ A service worker caches a public offline notice. Open forms support offline edit
 ## Building an order
 
 - Search by name, original folder, number or alias. Use the year filter for historical folders. Tap the manual-entry action for a new customer. The search result includes the source year and original folder name.
+- **Год папки** lists active indexed years from newest to oldest and includes **Все годы**. Set `DEFAULT_FOLDER_YEAR=2026` in `.env.local` to choose an initial year. If the setting is missing, invalid or unavailable, the filter starts at the latest indexed year. An empty index starts at **Все годы**. The filter only affects customer search.
 - The year defaults to the current year. Cards show selection for the active email, object and year. Presets add missing variants. The preview always includes all years and emails.
 - Under **Объекты и письма**, add a measurement object or another email. Select the destination email before adding its items. The **Для объекта** selector includes **Общие документы** for shared accounting or contracts. Each email has its own recipient. To move an item, remove it from its current email and select it in the other.
 - Expand **Дополнительно** for a custom document and note. Add an item note in the preview or general instructions at the end. Use **Копировать заказ** for a WhatsApp summary.
