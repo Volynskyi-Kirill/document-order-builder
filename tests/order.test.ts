@@ -12,7 +12,7 @@ import {
   objectMeta,
   objectLabel,
 } from "../src/lib/order";
-import { catalog, presets } from "../src/config/catalog";
+import { availableDocIds, catalog, presets } from "../src/config/catalog";
 test("Presets, variants and toggles respect the active object and year", () => {
   const b = blank();
   b.customer.name = "Тест";
@@ -28,6 +28,34 @@ test("Presets, variants and toggles respect the active object and year", () => {
   assert.equal(e.items.length, 5);
   assert.equal(e.items.filter((i) => i.year === 2026).length, 4);
   assert.ok(bodySchema.safeParse(b).success);
+});
+test("Retired accounting variants remain valid in saved orders", () => {
+  const b = blank();
+  b.customer.name = "Тест";
+  const retired = ["ACCOUNTING_EXCEL_STAMPED", "ACCOUNTING_PDF_UNSIGNED"] as const;
+  assert.deepEqual(
+    availableDocIds.filter((id) => catalog[id].group === "account"),
+    ["ACCOUNTING_EXCEL_UNSIGNED", "ACCOUNTING_PDF_STAMPED"],
+  );
+  assert.deepEqual(select([], [...retired], 2025, null), []);
+  b.emails[0].items = retired.map((type) => ({
+    id: crypto.randomUUID(),
+    type,
+    custom: "",
+    year: 2025,
+    objectId: null,
+    note: "",
+  }));
+  for (const { ids } of presets) {
+    assert.ok(ids.every((id) => availableDocIds.includes(id)));
+    assert.deepEqual(
+      select(b.emails[0].items, ids, 2025, null).slice(0, retired.length),
+      b.emails[0].items,
+    );
+  }
+  assert.ok(bodySchema.safeParse(b).success);
+  assert.match(summary(b), /Рахунок \+ акт · Excel · С печатью/);
+  assert.match(summary(b), /Рахунок \+ акт · PDF · Без печати/);
 });
 test("Two objects and shared attachments, custom items and independent emails", () => {
   const b = blank();

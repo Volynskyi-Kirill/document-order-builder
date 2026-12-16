@@ -239,8 +239,14 @@ async function run() {
     await choose.click();
     await choose.click();
     await phone.getByLabel(t.year, { exact: true }).selectOption("2025");
-    await phone.locator(".doc").nth(2).click();
-    await phone.locator(".doc").nth(4).click();
+    const unsignedExcelCard = phone
+      .locator(".doc")
+      .filter({ hasText: "Excel · Без печати" });
+    const stampedPdfCard = phone
+      .locator(".doc")
+      .filter({ hasText: "PDF · С печатью" });
+    await unsignedExcelCard.click();
+    await stampedPdfCard.click();
     await phone.reload();
     await phone.locator(".line").nth(5).waitFor();
     for (const width of [360, 390, 430, 768, 1440]) {
@@ -396,7 +402,7 @@ async function run() {
 
     await edit.click();
     await documentYear.selectOption("2025");
-    const historicalCard = phone.locator(".doc").nth(2);
+    const historicalCard = unsignedExcelCard;
     assert.equal(await historicalCard.getAttribute("aria-pressed"), "true");
     await historicalCard.click();
     assert.equal(await historicalCard.getAttribute("aria-pressed"), "false");

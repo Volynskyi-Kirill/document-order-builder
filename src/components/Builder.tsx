@@ -18,8 +18,8 @@ import {
 } from "lucide-react";
 import {
   MIN_DOCUMENT_YEAR,
+  availableDocIds,
   catalog,
-  docIds,
   formats,
   groups,
   presets,
@@ -402,13 +402,8 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
               <div className="group" key={g}>
                 <h3>{groups[g]}</h3>
                 <div className="twocol">
-                  {docIds
-                    .filter(
-                      (id) =>
-                        catalog[id].group === g &&
-                        (catalog[id].available ||
-                          catalogItemIndex(active.items, id, year, obj) >= 0),
-                    )
+                  {availableDocIds
+                    .filter((id) => catalog[id].group === g)
                     .sort((a, b) => catalog[a].order - catalog[b].order)
                     .map((id) => {
                       const d = catalog[id],
@@ -508,7 +503,7 @@ export function Builder({ draftKey, initial, version, finish }: Props) {
             </details>
             <details className="advanced">
               <summary>{t.details}</summary>
-              {docIds.map((id) => (
+              {availableDocIds.map((id) => (
                 <p key={id}>
                   <b>{catalog[id].name}</b> · {catalog[id].description}
                 </p>
