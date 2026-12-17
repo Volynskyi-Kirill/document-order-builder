@@ -6,11 +6,13 @@ A private Russian-language document order builder for a requester and an executo
 
 The requester opens **Подготовка** (`/#prepare`) or **Отправка** (`/`). **Заказы** (`/#orders`) filters both types. The executor opens history and works from those same snapshots. A preparation request has no customer, recipient or email prerequisite. No documents are edited, attached or mailed by the application.
 
-1. Choose **Протоколы** and/or **Бухгалтерия**. Browse the latest source year, switch year or select all years, optionally filter by ФОП / ТОВ, number, name or alias. Tap one or several exact paths and **Закрыть**. Suggestions only change the search. Check individual file evidence when a package shows different dates or a field is unavailable.
+1. Choose **Протоколы** and/or **Бухгалтерия**. Browse the latest source year, switch year or select all years, optionally filter by ФОП / ТОВ, number, name or alias. Rows sort by original number, with unnumbered rows last. Tap a row to select it and tap again to deselect. **Убрать** on the card has the same effect. **Закрыть** collapses the list. Suggestions only change the search. Check individual file evidence when a package shows different dates or a field is unavailable.
 2. **Год подготовки** defaults to the current local year. **Было → Будет** compares the source snapshot and the request. Today is a proposal for measurements, invoices and fully dated acts. Confirm the actual measurement date explicitly. A weekend equivalent offers the next Monday separately. February 29 offers February 28 in a non-leap year. There is no holiday adjustment. Related-date chips copy once.
 3. Acts support full dates, a year with blank day/month, and an intentional blank. Only the default year-only act follows the target year. A contract reference in the act keeps its own date and number. Specify number, sum, service line or other changes in **Особые указания**. Unknown fields can remain unresolved pending a requester edit. An executor cannot check unresolved requirements or mark the request ready or sent.
 4. **Изменить сразу несколько** selects one field at a time. Select a group of matching originals, individual sources or all applicable sources. Choose a value and tap **Применить к выбранным**. **Без изменений** restores each original independently. Confirm bulk measurements explicitly. Review the compact summary or override individual fields before submitting.
 5. The shared order screen shows per-field completion, notes, prior revisions and a copyable summary. The requester can edit the original snapshot even after reindexing. A new source changed since selection must be reselected. A conflicting order edit requires reopening the latest version. Offline edits use the encrypted local draft. Wait for the server confirmation before treating anything as submitted.
+
+The last active tab, per-tab archive years, organization and target year are saved with the preparation request. New orders use the most recent preferences on that browser. Older orders without saved preferences start from their selected sources. Switching tabs or filters leaves all requirements in the order. The server checks an explicit removal list when saving edits. Incomplete legacy drafts retain omitted saved sources. Earlier revisions remain historical. If a past edit already removed a required source, review the prior version and explicitly reselect and verify the source before saving.
 
 ## Run locally
 
@@ -34,6 +36,7 @@ Open **http://localhost:3000**. Accounts are fixed to two roles. Choose a profil
 | --- | --- |
 | DATABASE_URL | PostgreSQL connection for the application. Use Neon's pooled URL with the supplied TLS settings. |
 | DATABASE_URL_UNPOOLED | Neon's direct connection for migrations and imports. An existing `DIRECT_DATABASE_URL` takes precedence. If neither is set, both scripts use `DATABASE_URL`. |
+| MIN_ARCHIVE_YEAR | Earliest archive folder year to scan, inclusive. Defaults to `2024` on the indexing machine. |
 | ARCHIVE_PATH | WSL protocol archive root for local synchronization. |
 | ACCOUNTING_FOP_PATH | WSL ФОП workbook root. |
 | ACCOUNTING_TOV_PATH | WSL ТОВ accounting root, including the nested historical tree. |
@@ -102,9 +105,10 @@ npm run build
 
 ## Index and synchronize the filesystem archive
 
-Run these commands from the repository root on Linux or WSL with GNU Make, `flock` (from util-linux), Node.js and Python available. They work from zsh. Install dependencies and run `npm run migrate` once for a new database before the first import. Set the archive root once in `.env.local` and quote the value to preserve spaces.
+Run these commands from the repository root on Linux or WSL with GNU Make, `flock` (from util-linux), Node.js and Python available. They work from zsh. Install dependencies and run `npm run migrate` once for a new database before the first import. Set the archive roots and optional minimum year once in `.env.local` and quote the value to preserve spaces.
 
 ```dotenv
+MIN_ARCHIVE_YEAR=2024
 ARCHIVE_PATH="/mnt/d/IMPORTANT/ПАПА РАБОТА/Д_ЭТЛ_Протоколы-замеров"
 ACCOUNTING_FOP_PATH="/mnt/d/IMPORTANT/ПАПА РАБОТА/Д_Бухгалтерия_фоп_рахункы-фоп"
 ACCOUNTING_TOV_PATH="/mnt/d/IMPORTANT/ПАПА РАБОТА/Д_Бухгалтерия-ТОВ/1 Бухгалтерия ТОВ"
@@ -118,13 +122,17 @@ make index-full # Ignore the extraction cache, re-extract and synchronize.
 make help       # List commands.
 ```
 
+For the archive cutoff and selector update on an existing v2 installation, no new SQL migration is required. Run `make index-dry`, check the per-source counts, then run `make index` once. The existing desktop shortcut runs the same synchronization. No full reindex or shrink override is needed. Deploy the updated UI and API together and refresh open clients before editing.
+
+The scanner skips earlier four-digit directories before reading documents in all three trees, including nested accounting years. The cutoff applies to directory years only. A 2015 contract date in a 2025 workbook is preserved. The normal sync marks previously indexed older entries inactive, retaining IDs, aliases, customer links, orders and snapshots. The selector lists active source years after synchronization. Lower the setting and sync again to reactivate matching paths. This setting is independent of the preparation target year, date pickers and `DEFAULT_FOLDER_YEAR`.
+
 To run `make index` manually from Windows without opening a WSL shell, use [scripts/sync-index.cmd](scripts/sync-index.cmd) (which invokes [scripts/sync-index.sh](scripts/sync-index.sh) in the `Ubuntu` WSL distribution, loads `nvm` if installed, uses `.env.local`, prints the summary and exit status, and keeps the window open). A desktop shortcut **«Бюро — синхронизация»** can be created pointing to `cmd.exe /c "\\wsl.localhost\Ubuntu\home\kyrylo\projects\pet\father-work\D_O_B\scripts\sync-index.cmd"` with working directory `%USERPROFILE%`.
 
 A successful `make index` publishes `private/customer-index.json` and creates its directory if needed. The dry run rolls back the database transaction and leaves the saved index alone. Both commands summarize scanned, added, updated, unchanged and newly inactive entries, plus the total number of parsing warnings. The saved JSON includes each warning alongside its folder.
 
 The delivery scanner reads immediate customer directories inside four-digit year directories. It skips files, dot directories, Windows hidden/system entries and reparse points. It retains the exact folder spelling, annotation and relative path. The stable ID is SHA-256 of the UTF-8 relative path using a forward slash. A rename is a new entry. Parsing is heuristic: an isolated final number can be a protocol or part of a name. Inspect warnings and original names when ambiguous. A scan that cannot read the archive fails before replacing the previous snapshot.
 
-Each run checks the archive path and database connection before scanning. It imports only the fresh scan. Missing folders become inactive, and repeating an unchanged import writes zero entries. An empty scan is always rejected. If more than half of the active entries from any year are missing, the import stops. For intentional bulk removals, verify the mounted archive and run `ALLOW_ARCHIVE_SHRINK=1 make index-dry` followed by `ALLOW_ARCHIVE_SHRINK=1 make index`. On the first import, verify all intended years are present because the database has no prior entries for comparison.
+Each run checks the archive path and database connection before scanning. It imports only the fresh scan. Missing folders become inactive, and repeating an unchanged import writes zero entries. An empty scan is always rejected. If more than half of the active entries from any in-scope year are missing, the import stops. For intentional bulk removals, verify the mounted archive and run `ALLOW_ARCHIVE_SHRINK=1 make index-dry` followed by `ALLOW_ARCHIVE_SHRINK=1 make index`. On the first import, verify all intended years are present because the database has no prior entries for comparison.
 
 ### Preparation extraction, cache and warnings
 
@@ -185,4 +193,4 @@ For browser tests, start a migrated **test instance** with the two test password
 
 Use a disposable local PostgreSQL database and test credentials only. Set `DATABASE_URL`, `DATABASE_URL_UNPOOLED`, `DIRECT_DATABASE_URL` and `TEST_DATABASE_URL` to the same test target. Run the migration and synchronization commands above in a separate checkout with the test configuration. Run `npm run test:import` to exercise temporary archives, rollback, stale values, aliases, repeated imports and immutable snapshots. Run `TZ=Pacific/Kiritimati npm test` and `TZ=America/Los_Angeles npm test` for calendar boundaries.
 
-For production-mode browser checks, set `APP_ORIGIN=http://localhost:3741` and `TEST_URL=http://localhost:3741`, set the two test verifiers and their corresponding test password variables, and set `CHROMIUM_PATH`. Start `npm run start -- -p 3741 -H 127.0.0.1` after building. In a second terminal with the same test variables run `npm run test:e2e` and `npm run test:preparation`. The latter expects the synchronized archive with a fully dated package, a conflicting package and seven TOV workbooks containing year-only acts and complete contract references. It creates and deletes test requests. Avoid sharing browser traces or private database dumps.
+For production-mode browser checks, set `APP_ORIGIN=http://localhost:3741` and `TEST_URL=http://localhost:3741`, set the two test verifiers and their corresponding test password variables, and set `CHROMIUM_PATH`. Start `npm run start -- -p 3741 -H 127.0.0.1` after building. In a second terminal with the same test variables run `npm run test:e2e` and `npm run test:preparation`. The latter expects the default 2024+ archive with a fully dated package, a conflicting package, two TOV workbooks from 2025 and seven TOV workbooks containing year-only acts and complete contract references. It creates and deletes test requests. Avoid sharing browser traces or private database dumps.

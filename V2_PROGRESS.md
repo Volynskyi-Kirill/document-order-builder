@@ -20,3 +20,8 @@ Authority: DOCUMENT_PREPARATION_V2.md. Re-read after compaction.
 ## Evidence and limits
 
 Real Word packages contained 777 .doc and 81 .docx protocol files. 826 had full dates, 14 were ambiguous, 15 missing and 3 year-only. FOP included 212 XLS and one invoice XLSX. TOV included 433 XLS. The TOV XLSX bank statement was correctly excluded. Final scan reported 41 protocol, 49 FOP and 318 TOV uncertain aggregate fields and zero reader failures. These counts describe the local scan, not a manual audit of every date. No fully blank act in the observed archive. Verified blank acts and separate sheets with fixtures, and blank contract placeholders on real files. Compared raw content with sibling patterns, without running Office COM. No physical phone, Windows shortcut click, production migration or deployment. Rollout in README.
+
+## Real-world follow-up
+- [x] Reproduced an accounting-only current order and mixed revision before the fix by loading an incomplete same-version encrypted edit draft. The original device event is unknown. Reconciled drafts with saved entries and required explicit removals under the server row lock.
+- [x] Restored numbering, toggle selection and filter preferences. Chromium covered mixed edits, retained completion, draft recovery, intentional removal, year and organization changes, and delivery at the existing viewport sizes.
+- [x] Applied the 2024 cutoff to all three roots in a disposable copy of the previous index. Real full scan returned 71 protocol packages, 111 FOP workbooks and 40 TOV workbooks, with 26, 16 and 0 uncertain fields respectively. The oldest complete in-scope contract reference was 2019-01-09. WSL launcher rerun had 953 cache hits with zero changes. No production changes.

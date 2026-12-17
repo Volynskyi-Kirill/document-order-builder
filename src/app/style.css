@@ -742,8 +742,7 @@ button:disabled {
   margin: 10px 0;
 }
 .compare b,
-.compare small,
-.source-result {
+.compare small {
   display: block;
 }
 .compare b {
@@ -787,14 +786,23 @@ button:disabled {
   opacity: 1;
 }
 .source-result {
+  display:flex;
+  align-items:flex-start;
+  justify-content:flex-start;
   width: 100%;
   text-align: left;
   border: 0;
   border-bottom: 1px solid var(--border);
   border-radius: 0;
-  padding: 12px 2px;
+  padding: 10px 6px;
+}
+.source-result > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .source-result small {
+  font-weight: 450;
   display: block;
   margin-top: 4px;
 }

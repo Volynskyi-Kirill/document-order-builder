@@ -51,7 +51,7 @@ class Workbook(unittest.TestCase):
                 )
                 archive.writestr(
                     "xl/worksheets/sheet2.xml",
-                    f'<worksheet xmlns="{ns}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>АКТ №9 від ______</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>по договору №12 від 06 травня 2025 р.</t></is></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:D1"/></mergeCells></worksheet>',
+                    f'<worksheet xmlns="{ns}"><sheetData><row r="1"><c r="A1" t="inlineStr"><is><t>АКТ №9 від ______</t></is></c></row><row r="2"><c r="A2" t="inlineStr"><is><t>по договору №12 від 06 травня 2015 р.</t></is></c></row></sheetData><mergeCells count="1"><mergeCell ref="A1:D1"/></mergeCells></worksheet>',
                 )
             data = workbook(path)
             self.assertEqual(
@@ -59,6 +59,6 @@ class Workbook(unittest.TestCase):
             )
             self.assertEqual(data["dates"]["act"], dict(kind="BLANK"))
             self.assertEqual(
-                data["dates"]["contract"], dict(kind="FULL", value="2025-05-06")
+                data["dates"]["contract"], dict(kind="FULL", value="2015-05-06")
             )
             self.assertEqual(data["evidence"][1]["location"], "Act!A1")

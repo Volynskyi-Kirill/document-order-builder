@@ -80,9 +80,25 @@ export function ready(r: Requirement) {
     (r.field !== "measurement" || (r.confirmed && r.value.kind === "FULL"))
   );
 }
+const archiveYear = z
+  .string()
+  .regex(/^(?:[0-9]{4})?$/)
+  .optional();
+const selectorSchema = z.object({
+  tab: z.enum(["protocol", "accounting"]),
+  protocolYear: archiveYear,
+  accountingYear: archiveYear,
+  entity: z.enum(["", "fop", "tov"]),
+});
+export type Selector = z.infer<typeof selectorSchema>;
+export const preferenceSchema = z.object({
+  selector: selectorSchema,
+  year: year.min(1900).max(2199),
+});
 export const preparationSchema = z
   .object({
     kind: z.literal("preparation"),
+    selector: selectorSchema.optional(),
     id: z.uuid(),
     year: year.min(1900).max(2199),
     instructions: z.string().max(6000),
@@ -127,6 +143,48 @@ export const preparationSchema = z
     return true;
   });
 export type Preparation = z.infer<typeof preparationSchema>;
+// Legacy order snapshots have no selector. Infer a useful starting view without
+// changing the order or dropping entries outside the inferred filters.
+export function inferSelector(entries: Entry[]): Selector | undefined {
+  const last = entries.at(-1)?.source;
+  if (!last) return;
+  const books = entries.filter((e) => e.source.archive !== "protocol");
+  const protocols = entries.filter((e) => e.source.archive === "protocol");
+  const commonYear = (list: Entry[]) =>
+    !list.length
+      ? undefined
+      : list.every((e) => e.source.year === list[0].source.year)
+        ? String(list[0].source.year)
+        : "";
+  const entity = books[0]?.source.archive;
+  return {
+    tab: last.archive === "protocol" ? "protocol" : "accounting",
+    protocolYear: commonYear(protocols),
+    accountingYear: commonYear(books),
+    entity:
+      entity &&
+      entity !== "protocol" &&
+      books.every((e) => e.source.archive === entity)
+        ? entity
+        : "",
+  };
+}
+
+export function restoreEntries(
+  initial: Entry[],
+  draft: Entry[],
+  removed: string[],
+) {
+  const byId = new Map(draft.map((e) => [e.source.id, e]));
+  const originals = new Set(initial.map((e) => e.source.id));
+  return [
+    ...initial
+      .filter((e) => !removed.includes(e.source.id))
+      .map((e) => byId.get(e.source.id) ?? e),
+    ...draft.filter((e) => !originals.has(e.source.id)),
+  ];
+}
+
 export function today(d = new Date()) {
   return [
     d.getFullYear(),

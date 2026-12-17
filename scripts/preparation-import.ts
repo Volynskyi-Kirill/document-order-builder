@@ -40,6 +40,7 @@ function retainPrevious(row: Source, old: Source) {
 export async function syncSources(
   db: pg.Client,
   data: z.infer<typeof sources>,
+  minimum: number,
 ) {
   const reports = [];
   for (const [archive, { rows, stats }] of Object.entries(data)) {
@@ -49,7 +50,10 @@ export async function syncSources(
     );
     const old = new Map(existing.rows.map((x) => [x.meta.id, x]));
     const ids = new Set(rows.map((r) => r.id));
-    if (rows.some((r) => r.archive !== archive) || ids.size !== rows.length)
+    if (
+      rows.some((r) => r.archive !== archive || r.year < minimum) ||
+      ids.size !== rows.length
+    )
       throw Error("Invalid preparation source");
     if (
       !rows.length &&
@@ -58,7 +62,7 @@ export async function syncSources(
       throw Error(archive + " index is empty");
     const years = new Map<number, { active: number; missing: number }>();
     for (const { active, meta } of existing.rows) {
-      if (!active) continue;
+      if (!active || meta.year < minimum) continue;
       const counts = years.get(meta.year) ?? { active: 0, missing: 0 };
       counts.active++;
       if (!ids.has(meta.id)) counts.missing++;
@@ -86,7 +90,7 @@ export async function syncSources(
     );
     const writes = changed.rowCount ?? 0;
     reports.push(
-      `${archive} — scanned: ${stats.scanned}, parsed: ${stats.parsed}, cached: ${stats.cached}, added: ${added}, updated: ${writes - added}, unchanged: ${rows.length - writes}, inactive: ${inactive.rowCount}, warnings: ${stats.warnings}, failures: ${stats.failures}`,
+      `${archive} — sources: ${rows.length}, scanned: ${stats.scanned}, parsed: ${stats.parsed}, cached: ${stats.cached}, added: ${added}, updated: ${writes - added}, unchanged: ${rows.length - writes}, inactive: ${inactive.rowCount}, warnings: ${stats.warnings}, failures: ${stats.failures}`,
     );
   }
   return reports;

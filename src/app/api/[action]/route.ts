@@ -9,6 +9,7 @@ import {
   type Role,
   type RecordView,
 } from "@/lib/order";
+import { compareNumbers } from "@/lib/source-list";
 import { listSources, savePreparation } from "@/lib/preparation-server";
 import { preparationSchema, ready } from "@/lib/preparation";
 import type { OrderBody } from "@/lib/order";
@@ -143,8 +144,7 @@ async function searchCustomers(q: URLSearchParams, yearsOnly: boolean) {
     result.sort(
       (a, b) =>
         naturalOrder.compare(b.year, a.year) ||
-        Number(!a.num) - Number(!b.num) ||
-        naturalOrder.compare(a.num ?? "", b.num ?? "") ||
+        compareNumbers(a.num, b.num) ||
         naturalOrder.compare(a.object, b.object) ||
         (a.source ?? a.id ?? "").localeCompare(b.source ?? b.id ?? ""),
     );
@@ -310,13 +310,17 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (action !== "save") return json({}, 404);
     if (role !== "requester") return json({}, 403);
     if (input?.body?.kind === "preparation") {
-      const { body, version } = z
+      const { body, version, removed } = z
         .object({
           body: preparationSchema,
+          removed: z
+            .array(z.string().regex(/^[a-f0-9]{64}$/))
+            .max(100)
+            .default([]),
           version: z.number().int().positive().nullable(),
         })
         .parse(input);
-      return json({}, await savePreparation(body, version));
+      return json({}, await savePreparation(body, version, removed));
     }
     const { body, version } = z
       .object({

@@ -47,6 +47,7 @@ try {
   );
   const env = { ...process.env };
   for (const key of [
+    "MIN_ARCHIVE_YEAR",
     "ARCHIVE_PATH",
     "ACCOUNTING_FOP_PATH",
     "ACCOUNTING_TOV_PATH",
@@ -242,6 +243,46 @@ with zipfile.ZipFile(sys.argv[1],"w") as z:
   assert.equal(stale.dates.measurement.kind, "ERROR");
   assert.equal(stale.previous.measurement.value, "2026-12-07");
   assert.match(make("index"), /protocol .*updated: 0/);
+  // Scope changes retire only omitted years. Lowering the threshold should
+  // reactivate the same rows, including their curated associations.
+  const old = join(root, "2023", "1 test");
+  await mkdir(old, { recursive: true });
+  await copyFile(doc, join(old, "Протокол.docx"));
+  const includeOld = { MIN_ARCHIVE_YEAR: "2023" };
+  assert.match(make("index", includeOld), /protocol .*scanned: 2/);
+  for (const table of ["source_entries", "preparation_sources"]) {
+    await db.query(
+      "UPDATE " +
+        table +
+        " SET customer_id=$1,aliases=ARRAY['old'] WHERE meta->>'year'='2023'",
+      [customerId],
+    );
+  }
+  const oldRows = async () =>
+    (
+      await db.query(
+        "SELECT id,active,aliases,customer_id FROM source_entries WHERE meta->>'year'='2023' UNION ALL SELECT id,active,aliases,customer_id FROM preparation_sources WHERE meta->>'year'='2023' ORDER BY id",
+      )
+    ).rows;
+  const prior = await oldRows();
+  assert.equal(prior.length, 2);
+  const priorIndex = await readFile(out);
+  fails("index", /MIN_ARCHIVE_YEAR/, { MIN_ARCHIVE_YEAR: "invalid" });
+  assert.match(make("index-dry"), /protocol .*scanned: 1,.*inactive: 1/);
+  assert.deepEqual(await oldRows(), prior);
+  assert.deepEqual(await readFile(out), priorIndex);
+  assert.match(make("index"), /protocol .*inactive: 1/);
+  assert.deepEqual(
+    await oldRows(),
+    prior.map((r) => ({ ...r, active: false })),
+  );
+  assert.ok(
+    !Object.keys(JSON.parse(await readFile(out, "utf8")).cache).some((k) =>
+      k.includes("/2023/"),
+    ),
+  );
+  make("index", includeOld);
+  assert.deepEqual(await oldRows(), prior);
   console.log(
     "Passed Makefile indexing, dry-run rollback, stale snapshot protection, archive guards, idempotency, aliases, associations, and order preservation.",
   );

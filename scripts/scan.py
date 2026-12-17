@@ -9,7 +9,7 @@ import re
 import stat
 import sys
 
-from index_folders import directories, parse
+from index_folders import directories, minimum_year, parse, year_directories
 from extract import ACCOUNT, RELIABLE, common, protocol, word_text, workbook
 
 VERSION = 4
@@ -20,7 +20,7 @@ ROOTS = {
 }
 
 
-def walk(folder, extensions):
+def walk(folder, extensions, minimum):
     for entry in sorted(folder.iterdir()):
         info = entry.lstat()
         if entry.name.startswith((".", "~")) or getattr(
@@ -32,21 +32,21 @@ def walk(folder, extensions):
         ):
             continue
         if stat.S_ISDIR(info.st_mode):
+            if re.fullmatch("[0-9]{4}", entry.name) and int(entry.name) < minimum:
+                continue
             if re.match(
                 r"(?i)^(backups?\b|_protocol_.*backup|(?:\d+ )?архив\b|зауваження|замечания)",
                 entry.name,
             ):
                 continue
-            yield from walk(entry, extensions)
+            yield from walk(entry, extensions, minimum)
         elif stat.S_ISREG(info.st_mode) and entry.suffix.lower() in extensions:
             yield entry
 
 
-def packages(root, archive):
+def packages(root, archive, minimum):
     if archive == "protocol":
-        for year in directories(root):
-            if not re.fullmatch("[0-9]{4}", year.name):
-                continue
+        for year in year_directories(root, minimum):
             for top in directories(year):
                 if re.match("(?i)шаблон", top.name):
                     continue
@@ -55,9 +55,9 @@ def packages(root, archive):
                     if len(top.name) == 1 and top.name.isalpha()
                     else [top]
                 ):
-                    yield folder, year.name, walk(folder, {".doc", ".docx"})
+                    yield folder, year.name, walk(folder, {".doc", ".docx"}, minimum)
     else:
-        for path in walk(root, {".xls", ".xlsx"}):
+        for path in walk(root, {".xls", ".xlsx"}, minimum):
             year = next(
                 (
                     p
@@ -75,12 +75,12 @@ def fingerprint(path):
     return [s.st_size, s.st_mtime_ns // 1000]
 
 
-def scan(root, archive, old, cache):
+def scan(root, archive, old, cache, minimum):
     stats = dict(parsed=0, cached=0, failures=0, warnings=0, scanned=0)
     rows = []
     word = archive == "protocol"
     fields = ["measurement"] if word else ACCOUNT
-    for folder, year, paths in packages(root, archive):
+    for folder, year, paths in packages(root, archive, minimum):
         relative = folder.relative_to(root).as_posix()
         key = hashlib.sha256((archive + "/" + relative).encode()).hexdigest()
         files = []
@@ -156,6 +156,7 @@ def scan(root, archive, old, cache):
 
 def main():
     out = Path(sys.argv[1]).resolve()
+    minimum = minimum_year()
     old = {}
     if out.exists() and "--full" not in sys.argv:
         saved = json.loads(out.read_text(encoding="utf8"))
@@ -172,15 +173,21 @@ def main():
             entries = sorted(
                 [
                     parse(y.name, obj.name)
-                    for y in directories(root)
-                    if re.fullmatch("[0-9]{4}", y.name)
+                    for y in year_directories(root, minimum)
                     for obj in directories(y)
                 ],
                 key=lambda r: r["path"],
             )
-        sources[archive] = scan(root, archive, old, cache)
+        sources[archive] = scan(root, archive, old, cache, minimum)
     json.dump(
-        dict(version=1, parser=VERSION, entries=entries, sources=sources, cache=cache),
+        dict(
+            version=1,
+            minYear=minimum,
+            parser=VERSION,
+            entries=entries,
+            sources=sources,
+            cache=cache,
+        ),
         sys.stdout,
         ensure_ascii=False,
     )
@@ -193,5 +200,5 @@ if __name__ == "__main__":
         sys.exit(
             "Scan aborted: "
             + type(error).__name__
-            + ". Check archive paths, permissions and parser dependencies."
+            + ". Check MIN_ARCHIVE_YEAR, archive paths, permissions and parser dependencies."
         )

@@ -21,6 +21,7 @@ export async function listSources() {
 export async function savePreparation(
   body: Preparation,
   version: number | null,
+  removed: string[],
 ) {
   const client = await db.connect();
   let committed = false;
@@ -41,6 +42,18 @@ export async function savePreparation(
     )
       return 200;
     if ((current?.version ?? null) !== version) return 409;
+    // A partial draft or payload must never silently delete a saved source.
+    const incoming = new Set(body.entries.map((e) => e.source.id));
+    const missing = new Set(
+      old?.entries
+        .filter((e) => !incoming.has(e.source.id))
+        .map((e) => e.source.id),
+    );
+    if (
+      missing.size !== removed.length ||
+      !removed.every((id) => missing.delete(id))
+    )
+      return 409;
     const added = body.entries.filter(
       (e) => !old?.entries.some((o) => o.source.id === e.source.id),
     );

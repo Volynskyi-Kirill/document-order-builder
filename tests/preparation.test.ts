@@ -1,7 +1,10 @@
+import { compareNumbers, sourceName } from "../src/lib/source-list";
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
   apply,
+  inferSelector,
+  restoreEntries,
   changeYear,
   full,
   format,
@@ -115,4 +118,44 @@ test("bulk subset, override, restore each, unknown originals, duplicate and inva
   );
   one[3].source.dates.contract = { kind: "ERROR" };
   assert.ok(!ready(apply(one, ids, "contract", "restore")[3].items[2]));
+});
+
+test("partial legacy drafts cannot erase a source, explicit removal can", () => {
+  const { entries } = fresh();
+  const books = entries.slice(1);
+  assert.deepEqual(restoreEntries(entries, books, []), entries);
+  assert.deepEqual(
+    restoreEntries(entries, books, [entries[0].source.id]),
+    books,
+  );
+  assert.deepEqual(inferSelector(entries), {
+    tab: "accounting",
+    protocolYear: "2025",
+    accountingYear: "2025",
+    entity: "fop",
+  });
+});
+
+test("archive year does not limit historical contract references", () => {
+  const s = source(1);
+  s.dates.contract = full("2015-03-07");
+  const ref = newEntry(s, 2026).items[2];
+  assert.deepEqual(ref.value, s.dates.contract);
+  assert.equal(ref.intent, "preserve");
+});
+
+test("retain original numbers, gaps, duplicates and unnamed rows", () => {
+  assert.deepEqual(["14", null, "7", "003", "7", "2"].sort(compareNumbers), [
+    "2",
+    "003",
+    "7",
+    "7",
+    "14",
+    null,
+  ]);
+  assert.equal(
+    sourceName({ number: "003", name: "003 Номер.xls" }),
+    "Номер.xls",
+  );
+  assert.equal(sourceName({ number: null, name: "Тест.xls" }), "Тест.xls");
 });

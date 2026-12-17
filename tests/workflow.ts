@@ -153,10 +153,10 @@ async function run() {
       .reverse()
       .find((choice) => choice.source);
     if (lastIndexed) {
+      // Single-letter archive folders also match many unrelated names as substrings.
       const option = phone
         .locator(".choices button")
-        .filter({ hasText: lastIndexed.object })
-        .first();
+        .nth(browseRows.indexOf(lastIndexed));
       await option.scrollIntoViewIfNeeded();
       await phone.evaluate(() => {
         if (window.scrollY === 0) window.scrollTo(0, 300);

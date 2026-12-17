@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright-core";
+import { draftKey, seal } from "../src/lib/client";
 import { prep as p, t } from "../src/config/text";
 import {
   newEntry,
@@ -72,7 +73,7 @@ try {
     protocol && books.length === 7,
     "Import test archive with one protocol and seven TOV workbooks",
   );
-  await button(phone, p.preparation).click();
+  await phone.getByRole("navigation").getByText(p.preparation).click();
   for (const sources of [[protocol], books]) {
     const mode = sources[0] === protocol ? p.protocol : p.accounting;
     await button(phone, mode).click();
@@ -84,10 +85,7 @@ try {
     await phone.getByLabel(t.yearFilter).selectOption("");
     for (const s of sources) {
       await phone.getByPlaceholder(p.find).fill(s.path);
-      const row = phone
-        .locator(".source-result")
-        .filter({ hasText: s.path })
-        .first();
+      const row = phone.locator('[data-source="' + s.id + '"]');
       await row.click();
       await phone
         .getByText(
@@ -269,6 +267,180 @@ try {
   await phone.locator(".orderrow").first().waitFor();
   await widths(phone);
   assert.equal(await post(pc, "delete-order", { id }), 200);
+  // Configure a protocol before opening accounting. Keep testing the current
+  // requirements separately from the text inside the revisions disclosure.
+  assert.ok(rows.every((r) => r.year >= 2024));
+  const sampleBooks = rows
+    .filter((r) => r.archive === "tov" && r.year === 2025)
+    .slice(0, 2);
+  assert.equal(sampleBooks.length, 2);
+  await phone.getByRole("navigation").getByText(p.preparation).click();
+  const year = phone.getByLabel(t.yearFilter);
+  const entity = phone.getByLabel(p.entity);
+  const target = phone.getByLabel(p.target);
+  const rowFor = (r: Listing) => phone.locator('[data-source="' + r.id + '"]');
+  const card = (r: Listing) => phone.locator('section[id="' + r.id + '"]');
+  const assertList = async () => {
+    const result = await phone
+      .locator(".source-result")
+      .evaluateAll((nodes) =>
+        nodes.map(
+          (el) =>
+            el
+              .querySelector(".choice-number")
+              ?.textContent?.replace(/[^0-9]/g, "") ?? null,
+        ),
+      );
+    assert.ok(result.length > 1);
+    assert.deepEqual(
+      result,
+      [...result].sort((a, b) =>
+        a === null ? 1 : b === null ? -1 : Number(a) - Number(b),
+      ),
+    );
+  };
+  // The tabs and filters saved on the preceding request become local defaults.
+  await phone.locator(".source-result").first().waitFor();
+  assert.equal(
+    await button(phone, p.accounting).getAttribute("aria-expanded"),
+    "true",
+  );
+  assert.equal(await year.inputValue(), "");
+  await target.selectOption("2025");
+  await button(phone, p.protocol).click();
+  await year.selectOption(String(protocol.year));
+  await assertList();
+  const toggleTwice = async (r: Listing) => {
+    const row = rowFor(r);
+    await row.click();
+    await card(r).waitFor();
+    assert.equal(await row.getAttribute("aria-pressed"), "true");
+    assert.ok(await row.isEnabled());
+    await row.click();
+    await card(r).waitFor({ state: "detached" });
+    assert.equal(await row.getAttribute("aria-pressed"), "false");
+  };
+  await toggleTwice(protocol);
+  await rowFor(protocol).click();
+  await field("measurement").locator("input[type=date]").fill("2025-12-05");
+  await phone.getByLabel(p.confirm).check();
+  await button(phone, p.accounting).click();
+  await entity.selectOption("tov");
+  await year.selectOption("2025");
+  await assertList();
+  await toggleTwice(sampleBooks[0]);
+  for (const book of sampleBooks) {
+    await rowFor(book).click();
+    await card(book).waitFor();
+  }
+  await card(sampleBooks[1]).getByText(t.remove, { exact: true }).click();
+  assert.equal(
+    await rowFor(sampleBooks[1]).getAttribute("aria-pressed"),
+    "false",
+  );
+  await rowFor(sampleBooks[1]).click();
+  await card(sampleBooks[1]).waitFor();
+  await field("invoice").locator("input").fill("2025-12-09");
+  await entity.selectOption("fop");
+  await year.selectOption("2024");
+  for (let i = 0; i < 2; i++) {
+    await button(phone, p.protocol).click();
+    assert.equal(await year.inputValue(), String(protocol.year));
+    assert.equal(await rowFor(protocol).getAttribute("aria-pressed"), "true");
+    await button(phone, p.accounting).click();
+    assert.equal(await entity.inputValue(), "fop");
+    assert.equal(await year.inputValue(), "2024");
+    assert.equal(
+      await phone.locator(".source-controls b").innerText(),
+      t.selected + " · 3",
+    );
+  }
+  await entity.selectOption("tov");
+  await year.selectOption("2025");
+  await widths(phone);
+  await button(phone, t.submit).click();
+  await button(phone, t.edit).waitFor();
+  const mixedId = phone.url().split("/").at(-1)!;
+  const current = async (): Promise<RecordView<Preparation>> =>
+    (await phone.request.get("/api/order?id=" + mixedId)).json();
+  const mixed = await current();
+  const measurement = mixed.body.entries[0].items[0];
+  assert.equal(measurement.confirmed, true);
+  assert.deepEqual(
+    mixed.body.entries.map((e) => e.source.id),
+    [protocol, ...sampleBooks].map((s) => s.id),
+  );
+  assert.equal(await phone.locator(".layout fieldset .pick").count(), 7);
+  const completed = [measurement.id, mixed.body.entries[1].items[0].id];
+  assert.equal(
+    await post(pc, "work", {
+      ...work,
+      id: mixedId,
+      version: mixed.version,
+      status: "WORKING",
+      completed,
+    }),
+    200,
+  );
+  const saved = await current();
+  const partial = {
+    body: { ...saved.body, entries: saved.body.entries.slice(1) },
+    version: saved.version,
+  };
+  assert.equal(await post(phone, "save", partial), 409);
+  assert.deepEqual((await current()).revisions, []);
+  await phone.reload();
+  await button(phone, t.edit).click();
+  await phone.locator(".source-result").first().waitFor();
+  assert.equal(await entity.inputValue(), "tov");
+  assert.equal(await target.inputValue(), "2025");
+  assert.equal(await year.inputValue(), "2025");
+  assert.ok(await phone.getByLabel(p.confirm).isChecked());
+  await field("invoice").locator("input").fill("2025-12-10");
+  await button(phone, t.save).click();
+  await button(phone, t.edit).waitFor();
+  const edited = await current();
+  assert.deepEqual(edited.body.entries[0], mixed.body.entries[0]);
+  assert.deepEqual(edited.body.entries[2], mixed.body.entries[2]);
+  assert.deepEqual(edited.body.entries[1].items[0].value, {
+    kind: "FULL",
+    value: "2025-12-10",
+  });
+  assert.deepEqual(edited.completed, [measurement.id]);
+  assert.equal(edited.revisions?.length, 1);
+  assert.deepEqual(edited.revisions?.[0].body, mixed.body);
+  assert.equal(await phone.locator(".layout fieldset .pick").count(), 7);
+  // Simulate the legacy, incomplete same-version draft that used to lose a source.
+  const key = await draftKey(
+    (await (await phone.request.get("/api/session")).json()).key,
+  );
+  const raw = await seal(
+    key,
+    JSON.stringify({
+      body: { ...edited.body, entries: edited.body.entries.slice(1) },
+      version: edited.version,
+    }),
+  );
+  await phone.evaluate(
+    ([id, value]) => localStorage.setItem("bureau-preparation-" + id, value),
+    [mixedId, raw],
+  );
+  await button(phone, t.edit).click();
+  await card(protocol).waitFor();
+  assert.ok(await phone.getByLabel(p.confirm).isChecked());
+  await rowFor(sampleBooks[1]).click();
+  await button(phone, t.save).click();
+  await button(phone, t.edit).waitFor();
+  assert.deepEqual(
+    (await current()).body.entries,
+    edited.body.entries.slice(0, 2),
+  );
+  assert.equal(await post(pc, "delete-order", { id: mixedId }), 200);
+  await phone.getByRole("navigation").getByText(p.preparation).click();
+  await phone.locator(".source-result").first().waitFor();
+  assert.equal(await entity.inputValue(), "tov");
+  assert.equal(await year.inputValue(), "2025");
+  assert.equal(await target.inputValue(), "2025");
   console.log(
     "Passed preparation with 8 real sources, bulk, offline draft, both roles, revisions, locks, readiness and all widths",
   );

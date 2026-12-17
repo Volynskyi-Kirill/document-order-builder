@@ -51,6 +51,7 @@ const parserEnv = {
   PATH: process.env.PATH,
   HOME: process.env.HOME,
   LANG: process.env.LANG,
+  MIN_ARCHIVE_YEAR: process.env.MIN_ARCHIVE_YEAR,
   ARCHIVE_PATH: process.env.ARCHIVE_PATH,
   ACCOUNTING_FOP_PATH: process.env.ACCOUNTING_FOP_PATH,
   ACCOUNTING_TOV_PATH: process.env.ACCOUNTING_TOV_PATH,
@@ -123,8 +124,13 @@ try {
       version: z.literal(1),
       entries: z.array(entry),
       sources: sources.optional(),
+      minYear: z.number().int().min(1000).max(9999).optional(),
     })
     .parse(JSON.parse(json));
+  // Only a freshly generated scan can authorize retiring excluded years.
+  const minimum = scan ? data.minYear : 0;
+  if (minimum === undefined || data.entries.some((r) => r.year < minimum))
+    throw Error("Invalid archive year scope");
   if (!data.entries.length)
     throw Error("Archive index is empty. Check the archive path and mount.");
 
@@ -149,10 +155,11 @@ try {
               count(*) FILTER (WHERE incoming.id IS NULL)::int AS missing,
               count(*)::int AS active
        FROM source_entries LEFT JOIN incoming USING (id)
-       WHERE source_entries.active
+       WHERE source_entries.active AND (source_entries.meta->>'year')::int >= $1
        GROUP BY 1
        HAVING count(*) FILTER (WHERE incoming.id IS NULL) * 2 > count(*)
        ORDER BY 1`,
+      [minimum],
     );
     if (rows.length) {
       const losses = rows.map(
@@ -169,7 +176,7 @@ try {
     "SELECT count(*)::int AS added FROM incoming LEFT JOIN source_entries USING (id) WHERE source_entries.id IS NULL",
   );
   const reports =
-    scan && data.sources ? await syncSources(db, data.sources) : [];
+    scan && data.sources ? await syncSources(db, data.sources, minimum) : [];
   if (scan && !dry) {
     await mkdir(dirname(output), { recursive: true });
     staging = join(

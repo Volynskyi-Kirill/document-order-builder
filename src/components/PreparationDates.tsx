@@ -207,7 +207,7 @@ export function Bulk({
 }: {
   entries: Entry[];
   year: number;
-  update: (entries: Entry[]) => void;
+  update: (transform: (entries: Entry[]) => Entry[]) => void;
 }) {
   const available = fields.filter(
     (f) => entries.filter((e) => e.items.some((r) => r.field === f)).length > 1,
@@ -245,7 +245,7 @@ function Group({
   field: Field;
   entries: Entry[];
   year: number;
-  update: (entries: Entry[]) => void;
+  update: (transform: (entries: Entry[]) => Entry[]) => void;
 }) {
   const [ids, setIds] = useState<string[]>([]),
     [value, setValue] = useState<Choice>("restore"),
@@ -328,7 +328,7 @@ function Group({
           <button
             className="primary full"
             onClick={() => {
-              update(apply(entries, ids, field, value, confirmed));
+              update((current) => apply(current, ids, field, value, confirmed));
               setApplied(true);
             }}
           >

@@ -1,30 +1,45 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useRef } from "react";
 import { prep as p, t } from "../config/text";
 import { api } from "../lib/client";
 import {
   format,
   known,
-  sourceLabel,
+  type Selector,
   type Entry,
   type Listing,
   type Source,
 } from "../lib/preparation";
 
-const order = new Intl.Collator("ru", { numeric: true });
+import { Check, Building2 } from "lucide-react";
+import { compareSources, sourceName } from "../lib/source-list";
+
 export function Sources({
   entries,
   add,
+  remove,
+  selector,
+  onSelect,
+  pending,
+  setPending,
 }: {
   entries: Entry[];
   add: (s: Source) => void;
+  remove: (id: string) => void;
+  selector?: Selector;
+  onSelect: (v: Selector) => void;
+  pending: string[];
+  setPending: (ids: string[]) => void;
 }) {
-  const [open, setOpen] = useState<"protocol" | "accounting">(),
+  const [expanded, expand] = useState(true),
     [rows, setRows] = useState<Listing[]>(),
     [query, search] = useState(""),
-    [year, setYear] = useState<string>(),
-    [entity, setEntity] = useState(""),
-    [error, fail] = useState(""),
-    [busy, setBusy] = useState(false);
+    [error, fail] = useState("");
+  const loading = useRef(new Map<string, symbol>());
+  const open = expanded ? selector?.tab : undefined;
+  const yearKey = open === "accounting" ? "accountingYear" : "protocolYear";
+  const year = selector?.[yearKey];
+  const entity = open === "accounting" ? selector?.entity : "";
+  const count = entries.length + pending.length;
   useEffect(() => {
     if (!open) return;
     let live = true;
@@ -59,13 +74,7 @@ export function Sources({
           .toLowerCase()
           .includes(query.trim().toLowerCase()),
     )
-    .sort(
-      (a, b) =>
-        b.year - a.year ||
-        Number(!a.number) - Number(!b.number) ||
-        order.compare(a.number ?? "", b.number ?? "") ||
-        order.compare(a.path, b.path),
-    );
+    .sort(compareSources);
   const linked =
     rows
       ?.filter(
@@ -85,14 +94,31 @@ export function Sources({
     ),
   ];
   async function pick(id: string) {
-    setBusy(true);
+    fail("");
+    if (entries.some((e) => e.source.id === id)) {
+      remove(id);
+      return;
+    }
+    const requests = loading.current;
+    if (requests.delete(id)) {
+      setPending([...requests.keys()]);
+      return;
+    }
+    if (selector && year !== selected)
+      onSelect({ ...selector, [yearKey]: selected });
+    const token = Symbol();
+    requests.set(id, token);
+    setPending([...requests.keys()]);
     try {
-      add(await api<Source>("source?id=" + id));
-      fail("");
+      const source = await api<Source>("source?id=" + id);
+      if (requests.get(id) === token) add(source);
     } catch {
-      fail(t.indexFail);
+      if (requests.get(id) === token) fail(t.indexFail);
     } finally {
-      setBusy(false);
+      if (requests.get(id) === token) {
+        requests.delete(id);
+        setPending([...requests.keys()]);
+      }
     }
   }
   return (
@@ -100,15 +126,13 @@ export function Sources({
       <div className="twocol">
         {(["protocol", "accounting"] as const).map((mode) => (
           <button
-            disabled={busy}
             key={mode}
             aria-expanded={open === mode}
             aria-pressed={open === mode}
             onClick={() => {
-              setOpen(mode === open ? undefined : mode);
+              expand(mode !== open);
+              onSelect({ entity: "", ...selector, tab: mode });
               search("");
-              setYear(undefined);
-              setEntity("");
               fail("");
             }}
           >
@@ -116,14 +140,16 @@ export function Sources({
           </button>
         ))}
       </div>
-      {open && (
+      {open && selector && (
         <>
           <div className="twocol">
             <label>
               {t.yearFilter}
               <select
                 value={selected}
-                onChange={(e) => setYear(e.target.value)}
+                onChange={(e) =>
+                  onSelect({ ...selector, [yearKey]: e.target.value })
+                }
               >
                 <option value="">{t.allYears}</option>
                 {years.map((y) => (
@@ -136,7 +162,12 @@ export function Sources({
                 {p.entity}
                 <select
                   value={entity}
-                  onChange={(e) => setEntity(e.target.value)}
+                  onChange={(e) =>
+                    onSelect({
+                      ...selector,
+                      entity: e.target.value as Selector["entity"],
+                    })
+                  }
                 >
                   <option value="">{p.all}</option>
                   <option value="fop">{p.fop}</option>
@@ -157,7 +188,7 @@ export function Sources({
               {p.linked}
               {associated.map((r) => (
                 <button key={r.id} onClick={() => search(r.path)}>
-                  {sourceLabel(r)}
+                  {r.name}
                 </button>
               ))}
             </div>
@@ -174,10 +205,10 @@ export function Sources({
           )}
           {error && <p role="alert">{error}</p>}
           <div className="spread source-controls">
-            <b>
-              {t.selected} · {entries.length}
+            <b aria-live="polite">
+              {t.selected} · {count}
             </b>
-            <button onClick={() => setOpen(undefined)}>{p.close}</button>
+            <button onClick={() => expand(false)}>{p.close}</button>
           </div>
           {!rows && !error ? (
             t.loading
@@ -187,39 +218,59 @@ export function Sources({
             <div>
               {results.map((r) => {
                 const date = (r.dates.invoice ?? r.dates.measurement)!;
-                const picked = entries.some((e) => e.source.id === r.id);
+                const picked =
+                  pending.includes(r.id) ||
+                  entries.some((e) => e.source.id === r.id);
+                const folder = r.path.slice(0, -r.name.length - 1);
+                const context = [
+                  !selected && folder === String(r.year) && r.year,
+                  open === "accounting" && !entity && p[r.archive],
+                  folder !== String(r.year) && folder,
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
                 return (
                   <button
                     key={r.id}
-                    disabled={busy || picked}
+                    aria-pressed={picked}
+                    title={r.path}
+                    data-source={r.id}
                     className="source-result"
                     onClick={() => pick(r.id)}
                   >
-                    <b>
-                      {picked && "✓ "}
-                      {sourceLabel(r)}
-                    </b>
-                    <small>
-                      {r.customer &&
-                        (linked.includes(r.customer_id)
-                          ? p.linked + " · "
-                          : "") +
-                          r.customer +
-                          " · "}
-                      {format(date)} · {p.updated}{" "}
-                      {new Date(r.extracted).toLocaleDateString("ru-RU")}
-                    </small>
-                    {(r.stale ||
-                      Object.values(r.dates).some((v) => !known(v))) && (
-                      <small>⚠ {r.stale ? p.stale : p.warning}</small>
+                    {r.number ? (
+                      <strong className="choice-number">
+                        {t.number} {r.number}
+                      </strong>
+                    ) : (
+                      <Building2 size={16} />
                     )}
+                    <span>
+                      {sourceName(r)}
+                      {context && <small>{context}</small>}
+                      <small>
+                        {r.customer &&
+                          (linked.includes(r.customer_id)
+                            ? p.linked + " · "
+                            : "") +
+                            r.customer +
+                            " · "}
+                        {format(date)} · {p.updated}{" "}
+                        {new Date(r.extracted).toLocaleDateString("ru-RU")}
+                      </small>
+                      {(r.stale ||
+                        Object.values(r.dates).some((v) => !known(v))) && (
+                        <small>⚠ {r.stale ? p.stale : p.warning}</small>
+                      )}
+                    </span>
+                    {picked && <Check aria-hidden="true" />}
                   </button>
                 );
               })}
             </div>
           )}
-          <button onClick={() => setOpen(undefined)}>
-            {p.close} ({entries.length})
+          <button onClick={() => expand(false)}>
+            {p.close} ({count})
           </button>
         </>
       )}

@@ -49,6 +49,19 @@ def directories(path):
             yield entry
 
 
+def minimum_year():
+    value = os.environ.get("MIN_ARCHIVE_YEAR", "2024").strip()
+    if not re.fullmatch(r"[1-9][0-9]{3}", value):
+        raise ValueError("MIN_ARCHIVE_YEAR must be a four-digit year")
+    return int(value)
+
+
+def year_directories(root, minimum):
+    for folder in directories(root):
+        if re.fullmatch(r"[0-9]{4}", folder.name) and int(folder.name) >= minimum:
+            yield folder
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
@@ -59,8 +72,8 @@ def main():
     args = parser.parse_args()
     if args.out.resolve().is_relative_to(args.root.resolve()):
         parser.error("Choose an output path outside the source archive")
-    rows = [parse(y.name, obj.name) for y in directories(args.root)
-            if re.fullmatch(r"[0-9]{4}", y.name) for obj in directories(y)]
+    rows = [parse(y.name, obj.name) for y in year_directories(args.root, minimum_year())
+            for obj in directories(y)]
     rows.sort(key=lambda r: r["path"])
     snapshot = dict(version=1, entries=rows)
     if args.stdout:
