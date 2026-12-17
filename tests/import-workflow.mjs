@@ -48,6 +48,8 @@ try {
   const env = { ...process.env };
   for (const key of [
     "ARCHIVE_PATH",
+    "ACCOUNTING_FOP_PATH",
+    "ACCOUNTING_TOV_PATH",
     "DIRECT_DATABASE_URL",
     "DATABASE_URL_UNPOOLED",
     "DATABASE_URL",
@@ -175,6 +177,71 @@ try {
     make("index"),
     /added: 0, updated: 1, unchanged: 2, inactive: 0/,
   );
+  const doc = join(folder, "Протокол.docx");
+  function generate(date) {
+    execFileSync("python3", [
+      "-c",
+      `import sys,zipfile
+with zipfile.ZipFile(sys.argv[1],"w") as z:
+ z.writestr("word/document.xml",'<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:p><w:t>Протокол №42</w:t></w:p><w:p><w:t>'+sys.argv[2]+'</w:t></w:p></w:document>')`,
+      doc,
+      date,
+    ]);
+  }
+  generate("05 грудня 2025 р.");
+  const before = await readFile(doc);
+  assert.match(make("index"), /protocol .*parsed: 1/);
+  assert.deepEqual(await readFile(doc), before);
+  assert.match(
+    make("index"),
+    /protocol .*parsed: 0, cached: 1, added: 0, updated: 0/,
+  );
+  const getMeta = async () =>
+    (
+      await db.query(
+        "SELECT meta,aliases,customer_id FROM preparation_sources WHERE active",
+      )
+    ).rows[0];
+  const source = (await getMeta()).meta;
+  assert.equal(source.dates.measurement.value, "2025-12-05");
+  await db.query(
+    "UPDATE preparation_sources SET aliases=ARRAY['alias'],customer_id=$1",
+    [customerId],
+  );
+  const prepId = randomUUID();
+  const original = {
+    kind: "preparation",
+    id: prepId,
+    entries: [{ source, items: [] }],
+  };
+  await db.query("INSERT INTO orders(id,body) VALUES($1,$2)", [
+    prepId,
+    original,
+  ]);
+  const published = await readFile(out);
+  generate("07 грудня 2026 р.");
+  fails("index", /Scan aborted/, {
+    ACCOUNTING_TOV_PATH: join(dir, "unmounted"),
+  });
+  assert.match(make("index-dry"), /protocol .*updated: 1/);
+  assert.deepEqual(await readFile(out), published);
+  assert.deepEqual((await getMeta()).meta, source);
+  assert.match(make("index-full"), /protocol .*parsed: 1/);
+  const row = await getMeta();
+  assert.equal(row.meta.dates.measurement.value, "2026-12-07");
+  assert.equal(row.customer_id, customerId);
+  assert.deepEqual(row.aliases, ["alias"]);
+  assert.deepEqual(
+    (await db.query("SELECT body FROM orders WHERE id=$1", [prepId])).rows[0]
+      .body,
+    original,
+  );
+  await writeFile(doc, "broken");
+  assert.match(make("index"), /failures: 1/);
+  const stale = (await getMeta()).meta.files[0];
+  assert.equal(stale.dates.measurement.kind, "ERROR");
+  assert.equal(stale.previous.measurement.value, "2026-12-07");
+  assert.match(make("index"), /protocol .*updated: 0/);
   console.log(
     "Passed Makefile indexing, dry-run rollback, stale snapshot protection, archive guards, idempotency, aliases, associations, and order preservation.",
   );

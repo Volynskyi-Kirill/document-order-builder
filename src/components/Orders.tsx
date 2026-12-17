@@ -16,13 +16,18 @@ import {
   recipient,
   objectMeta,
   objectTitle,
-  type RecordView,
+  type RecordView as View,
   type Role,
-  type Body,
+  type OrderBody,
 } from "../lib/order";
 import { statuses } from "../config/catalog";
-import { t } from "../config/text";
+import { ready, prepSummary, sourceLabel } from "../lib/preparation";
+import { PreparationContents } from "./PreparationContents";
+import { prep as p, t } from "../config/text";
 import { Contents } from "./Contents";
+type RecordView = View<OrderBody>;
+const describe = (body: OrderBody) =>
+  "entries" in body ? prepSummary(body) : summary(body);
 const date = (v: string) =>
   new Date(v).toLocaleString("ru-RU", {
     dateStyle: "medium",
@@ -30,6 +35,7 @@ const date = (v: string) =>
   });
 export function History({ open }: { open: (id: string) => void }) {
   const [rows, setRows] = useState<RecordView[]>([]),
+    [type, setType] = useState(""),
     [pages, setPages] = useState(1),
     [more, setMore] = useState(false),
     [error, setError] = useState(""),
@@ -40,7 +46,7 @@ export function History({ open }: { open: (id: string) => void }) {
       try {
         const lists = await Promise.all(
           Array.from({ length: pages }, (_, i) =>
-            api<RecordView[]>("orders?offset=" + 25 * i),
+            api<RecordView[]>("orders?type=" + type + "&offset=" + 25 * i),
           ),
         );
         if (live) {
@@ -60,7 +66,7 @@ export function History({ open }: { open: (id: string) => void }) {
       live = false;
       clearInterval(timer);
     };
-  }, [pages]);
+  }, [pages, type]);
   return (
     <>
       <header className="pagehead">
@@ -70,6 +76,22 @@ export function History({ open }: { open: (id: string) => void }) {
           <p>{t.historyHint}</p>
         </div>
       </header>
+      <div className="chips filters">
+        {(["all", "preparation", "delivery"] as const).map((v) => (
+          <button
+            key={v}
+            aria-pressed={(type || "all") === v}
+            onClick={() => {
+              setType(v === "all" ? "" : v);
+              setPages(1);
+              setLoading(true);
+            }}
+            disabled={(type || "all") === v}
+          >
+            {p[v]}
+          </button>
+        ))}
+      </div>
       {error && <p role="alert">{error}</p>}
       {loading ? (
         t.loading
@@ -81,7 +103,8 @@ export function History({ open }: { open: (id: string) => void }) {
       ) : (
         <div className="stack">
           {rows.map((r) => {
-            const customerMeta = objectMeta(r.body.customer);
+            const customerMeta =
+              "emails" in r.body ? objectMeta(r.body.customer) : "";
             return (
               <button
                 className="panel orderrow"
@@ -90,28 +113,43 @@ export function History({ open }: { open: (id: string) => void }) {
               >
                 <div className="spread">
                   <small>
+                    {"entries" in r.body ? p.preparation : p.delivery} ·{" "}
                     {t.order} № {r.number} · {date(r.created)}
                   </small>
                   <span className="draft">{statuses[r.status]}</span>
                 </div>
-                <h2>
-                  <span>{objectTitle(r.body.customer)}</span>
-                  <ChevronRight />
-                </h2>
-                {customerMeta && (
-                  <small className="object-meta">{customerMeta}</small>
+                {"entries" in r.body ? (
+                  <>
+                    <h2>
+                      {sourceLabel(r.body.entries[0].source)}
+                      <ChevronRight />
+                    </h2>
+                    <p>
+                      {p.sources} × {r.body.entries.length} · {r.body.year}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h2>
+                      <span>{objectTitle(r.body.customer)}</span>
+                      <ChevronRight />
+                    </h2>
+                    {customerMeta && (
+                      <small className="object-meta">{customerMeta}</small>
+                    )}
+                    <p>
+                      {t.email} × {r.body.emails.length} ·{" "}
+                      {r.body.emails.map(recipient).join(", ")}
+                    </p>
+                    <small>
+                      {r.body.emails
+                        .flatMap((e) =>
+                          e.items.map((i) => label(i) + " (" + i.year + ")"),
+                        )
+                        .join(" • ")}
+                    </small>
+                  </>
                 )}
-                <p>
-                  {t.email} × {r.body.emails.length} ·{" "}
-                  {r.body.emails.map(recipient).join(", ")}
-                </p>
-                <small>
-                  {r.body.emails
-                    .flatMap((e) =>
-                      e.items.map((i) => label(i) + " (" + i.year + ")"),
-                    )
-                    .join(" • ")}
-                </small>
               </button>
             );
           })}
@@ -130,7 +168,7 @@ export function Detail({
 }: {
   id: string;
   role: Role;
-  edit: (b: Body, v: number) => void;
+  edit: (b: OrderBody, v: number) => void;
   back: () => void;
   message: string;
 }) {
@@ -209,7 +247,18 @@ export function Detail({
     }
   }
   if (!r) return <p role={err ? "alert" : undefined}>{err || t.loading}</p>;
-  const customerMeta = objectMeta(r.body.customer);
+  const customerMeta = "emails" in r.body ? objectMeta(r.body.customer) : "";
+  const blocked =
+    "entries" in r.body && r.body.entries.some((e) => !e.items.every(ready));
+  const toggle =
+    role === "executor"
+      ? (item: string) =>
+          work({
+            completed: r.completed.includes(item)
+              ? r.completed.filter((i) => i !== item)
+              : [...r.completed, item],
+          })
+      : undefined;
   return (
     <>
       <button className="textbtn" onClick={back}>
@@ -219,9 +268,14 @@ export function Detail({
       <header className="pagehead builder-head">
         <div>
           <p className="eyebrow">
-            {t.order} № {r.number} · {date(r.created)}
+            {"entries" in r.body ? p.preparation : p.delivery} · {t.order} №{" "}
+            {r.number} · {date(r.created)}
           </p>
-          <h1>{objectTitle(r.body.customer)}</h1>
+          <h1>
+            {"entries" in r.body
+              ? p.preparation + " · " + r.body.year
+              : objectTitle(r.body.customer)}
+          </h1>
           {customerMeta && <p className="object-meta">{customerMeta}</p>}
         </div>
         <span className="draft">{statuses[r.status]}</span>
@@ -231,24 +285,19 @@ export function Detail({
       <div className="layout">
         <section className="panel">
           <h2>
-            <Mail />
+            {"emails" in r.body && <Mail />}
             {t.content}
           </h2>
           <fieldset disabled={busy}>
-            <Contents
-              body={r.body}
-              completed={r.completed}
-              toggle={
-                role === "executor"
-                  ? (item) =>
-                      work({
-                        completed: r.completed.includes(item)
-                          ? r.completed.filter((i) => i !== item)
-                          : [...r.completed, item],
-                      })
-                  : undefined
-              }
-            />
+            {"entries" in r.body ? (
+              <PreparationContents
+                body={r.body}
+                completed={r.completed}
+                toggle={toggle}
+              />
+            ) : (
+              <Contents body={r.body} completed={r.completed} toggle={toggle} />
+            )}
           </fieldset>
           {r.body.instructions && <p>{r.body.instructions}</p>}
           {!!r.revisions?.length && (
@@ -259,7 +308,7 @@ export function Detail({
               {r.revisions.map((x) => (
                 <div key={x.version}>
                   <b>{date(x.changed)}</b>
-                  <pre>{summary(x.body)}</pre>
+                  <pre>{describe(x.body)}</pre>
                 </div>
               ))}
             </details>
@@ -279,7 +328,11 @@ export function Detail({
                   }
                 >
                   {Object.entries(statuses).map(([v, n]) => (
-                    <option key={v} value={v}>
+                    <option
+                      disabled={blocked && ["READY", "SENT"].includes(v)}
+                      key={v}
+                      value={v}
+                    >
                       {n}
                     </option>
                   ))}
@@ -311,7 +364,7 @@ export function Detail({
           <button
             onClick={async () => {
               try {
-                await navigator.clipboard.writeText(summary(r.body));
+                await navigator.clipboard.writeText(describe(r.body));
                 setMessage(t.copied);
               } catch {
                 setError(t.error);

@@ -4,16 +4,15 @@ import {
   Layers3,
   LogOut,
   ArrowRight,
-  Plus,
-  ClipboardList,
   KeyRound,
   UserRound,
   BriefcaseBusiness,
   FolderOpen,
 } from "lucide-react";
 import { api, draftKey } from "../lib/client";
-import { type Body, type Role, type RecordView } from "../lib/order";
-import { t } from "../config/text";
+import { type OrderBody, type Role, type RecordView } from "../lib/order";
+import { PreparationBuilder } from "./PreparationBuilder";
+import { prep, t } from "../config/text";
 import { Builder } from "./Builder";
 import { History, Detail } from "./Orders";
 export function Workspace() {
@@ -25,7 +24,9 @@ export function Workspace() {
     [busy, setBusy] = useState(false),
     [online, setOnline] = useState(true),
     [page, setPage] = useState(""),
-    [edit, setEdit] = useState<{ body: Body; version: number } | null>(null),
+    [edit, setEdit] = useState<{ body: OrderBody; version: number } | null>(
+      null,
+    ),
     [message, setMessage] = useState(""),
     [loading, setLoading] = useState(true);
   async function session() {
@@ -72,7 +73,7 @@ export function Workspace() {
     if (!role || !page.startsWith("edit/") || edit?.body.id === page.slice(5))
       return;
     let live = true;
-    api<RecordView>("order?id=" + encodeURIComponent(page.slice(5)))
+    api<RecordView<OrderBody>>("order?id=" + encodeURIComponent(page.slice(5)))
       .then((row) => {
         if (live) setEdit({ body: row.body, version: row.version });
       })
@@ -116,6 +117,14 @@ export function Workspace() {
     }
   }
   const history = page === "orders" || (role === "executor" && !page);
+  const editing = page.startsWith("edit/") ? edit : null;
+  const initial = editing?.body;
+  const preparing = page === "prepare" || !!(initial && "entries" in initial);
+  const finish = (id: string) => {
+    setMessage(editing ? t.saved : t.created);
+    setEdit(null);
+    go("order/" + id);
+  };
   return (
     <>
       <header className="bar">
@@ -129,24 +138,35 @@ export function Workspace() {
           {role && (
             <nav>
               {role === "requester" && (
-                <button
-                  className={
-                    !history && !page.startsWith("order/") ? "active" : ""
-                  }
-                  onClick={() => {
-                    setEdit(null);
-                    go("");
-                  }}
-                >
-                  <Plus />
-                  {t.newOrder}
-                </button>
+                <>
+                  <button
+                    className={preparing ? "active" : ""}
+                    onClick={() => {
+                      setEdit(null);
+                      go("prepare");
+                    }}
+                  >
+                    {prep.preparation}
+                  </button>
+                  <button
+                    className={
+                      !preparing && !history && !page.startsWith("order/")
+                        ? "active"
+                        : ""
+                    }
+                    onClick={() => {
+                      setEdit(null);
+                      go("");
+                    }}
+                  >
+                    {prep.delivery}
+                  </button>
+                </>
               )}
               <button
                 className={history || page.startsWith("order/") ? "active" : ""}
                 onClick={() => go("orders")}
               >
-                <ClipboardList />
                 {t.orders}
               </button>
             </nav>
@@ -241,19 +261,26 @@ export function Workspace() {
             ) : page.startsWith("edit/") && edit?.body.id !== page.slice(5) ? (
               <p>{t.loading}</p>
             ) : (
-              key && (
-                <Builder
-                  key={page.startsWith("edit/") ? page : "new"}
-                  initial={page.startsWith("edit/") ? edit?.body : undefined}
-                  version={page.startsWith("edit/") ? edit?.version : undefined}
+              key &&
+              (preparing ? (
+                <PreparationBuilder
+                  key={page}
                   draftKey={key}
-                  finish={(id) => {
-                    setMessage(page.startsWith("edit/") ? t.saved : t.created);
-                    setEdit(null);
-                    go("order/" + id);
-                  }}
+                  initial={
+                    initial && "entries" in initial ? initial : undefined
+                  }
+                  version={editing?.version}
+                  finish={finish}
                 />
-              )
+              ) : (
+                <Builder
+                  key={page}
+                  draftKey={key}
+                  initial={initial && "emails" in initial ? initial : undefined}
+                  version={editing?.version}
+                  finish={finish}
+                />
+              ))
             )}
           </>
         )}

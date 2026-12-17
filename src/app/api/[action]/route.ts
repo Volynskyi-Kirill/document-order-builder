@@ -9,6 +9,9 @@ import {
   type Role,
   type RecordView,
 } from "@/lib/order";
+import { listSources, savePreparation } from "@/lib/preparation-server";
+import { preparationSchema, ready } from "@/lib/preparation";
+import type { OrderBody } from "@/lib/order";
 import { statuses } from "@/config/catalog";
 type Ctx = { params: Promise<{ action: string }> };
 const naturalOrder = new Intl.Collator("ru", { numeric: true });
@@ -29,12 +32,15 @@ function extractSourceMeta(meta: SourceMeta) {
       ? meta.objectNumber.trim()
       : undefined;
   const rawYear =
-    meta.year !== null && meta.year !== undefined ? String(meta.year).trim() : "";
+    meta.year !== null && meta.year !== undefined
+      ? String(meta.year).trim()
+      : "";
   const folderYear = /^[0-9]{4}$/.test(rawYear) ? rawYear : undefined;
   const protocols = protocolRange(meta.first, meta.last) ?? undefined;
   return { number, folderYear, protocols };
 }
-async function hydrateBodies(bodies: Body[]) {
+async function hydrateBodies(all: OrderBody[]) {
+  const bodies = all.filter((b): b is Body => "emails" in b);
   const sources = new Set<string>();
   const needsMeta = (entry: {
     source: string | null;
@@ -81,7 +87,7 @@ async function hydrateBodies(bodies: Body[]) {
     for (const obj of body.objects) apply(obj);
   }
 }
-function present(row: RecordView, role: Role) {
+function present(row: RecordView<OrderBody>, role: Role) {
   if (role === "requester") delete row.internal_note;
   return row;
 }
@@ -164,11 +170,19 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   const role = await identity();
   if (!role) return json({}, 401);
   if (action === "session") return json({ role, key: draftSecret(role) });
+  if (action === "sources") return json(await listSources());
+  if (action === "source") {
+    const { rows } = await db.query(
+      "SELECT meta FROM preparation_sources WHERE active AND id=$1",
+      [q.get("id")],
+    );
+    return rows.length ? json(rows[0].meta) : json({}, 404);
+  }
   if (action === "orders") {
     const offset = Math.max(0, Number(q.get("offset")) || 0);
-    const { rows } = await db.query<RecordView>(
-      "SELECT * FROM orders ORDER BY number DESC LIMIT 25 OFFSET $1",
-      [offset],
+    const { rows } = await db.query<RecordView<OrderBody>>(
+      "SELECT * FROM orders WHERE $2='' OR coalesce(body->>'kind','delivery')=$2 ORDER BY number DESC LIMIT 25 OFFSET $1",
+      [offset, q.get("type") || ""],
     );
     await hydrateBodies(rows.map((r) => r.body));
     return json(rows.map((r) => present(r, role)));
@@ -176,12 +190,13 @@ export async function GET(req: NextRequest, ctx: Ctx) {
   if (action === "order" && z.uuid().safeParse(q.get("id")).success) {
     const {
       rows: [row],
-    } = await db.query<RecordView>("SELECT * FROM orders WHERE id=$1", [
-      q.get("id"),
-    ]);
+    } = await db.query<RecordView<OrderBody>>(
+      "SELECT * FROM orders WHERE id=$1",
+      [q.get("id")],
+    );
     if (!row) return json({}, 404);
     row.revisions = (
-      await db.query<{ version: number; body: Body; changed: string }>(
+      await db.query<{ version: number; body: OrderBody; changed: string }>(
         "SELECT version,body,changed FROM revisions WHERE order_id=$1 ORDER BY version DESC",
         [row.id],
       )
@@ -256,6 +271,36 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     if (action === "work") {
       if (role !== "executor") return json({}, 403);
       const p = work.parse(input);
+      const {
+        rows: [current],
+      } = await db.query<{ body: OrderBody }>(
+        "SELECT body FROM orders WHERE id=$1 AND version=$2",
+        [p.id, p.version],
+      );
+      if (!current) return json({}, 409);
+      if ("entries" in current.body) {
+        const items = current.body.entries.flatMap((e) => e.items);
+        const allowed = new Set(items.filter(ready).map((i) => i.id));
+        if (
+          new Set(p.completed).size !== p.completed.length ||
+          p.completed.some((id) => !allowed.has(id)) ||
+          (["READY", "SENT"].includes(p.status) &&
+            allowed.size !== items.length)
+        )
+          return json({}, 409);
+        const result = await db.query(
+          "UPDATE orders SET status=$1,completed=$2,internal_note=$3,version=version+1 WHERE id=$4 AND version=$5 AND body=$6::jsonb",
+          [
+            p.status,
+            p.completed,
+            p.internal_note,
+            p.id,
+            p.version,
+            current.body,
+          ],
+        );
+        return json({}, result.rowCount ? 200 : 409);
+      }
       const result = await db.query(
         `UPDATE orders SET status=$1,completed=$2,internal_note=$3,version=version+1 WHERE id=$4 AND version=$5 AND $2::uuid[] <@ ARRAY(SELECT (i->>'id')::uuid FROM jsonb_array_elements(body->'emails') e,jsonb_array_elements(e->'items') i) RETURNING id`,
         [p.status, p.completed, p.internal_note, p.id, p.version],
@@ -264,6 +309,15 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     }
     if (action !== "save") return json({}, 404);
     if (role !== "requester") return json({}, 403);
+    if (input?.body?.kind === "preparation") {
+      const { body, version } = z
+        .object({
+          body: preparationSchema,
+          version: z.number().int().positive().nullable(),
+        })
+        .parse(input);
+      return json({}, await savePreparation(body, version));
+    }
     const { body, version } = z
       .object({
         body: bodySchema,
@@ -324,7 +378,7 @@ export async function POST(req: NextRequest, ctx: Ctx) {
           "SELECT body,completed FROM orders WHERE id=$1 AND version=$2 FOR UPDATE",
           [body.id, version],
         );
-        if (old) {
+        if (old && !old.body.kind) {
           await client.query(
             "INSERT INTO revisions(order_id,version,body) VALUES($1,$2,$3)",
             [body.id, version, old.body],

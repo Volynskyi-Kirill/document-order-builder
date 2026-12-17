@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chromium, type Page } from "playwright-core";
-import { t } from "../src/config/text";
+import { prep, t } from "../src/config/text";
 import { catalog, presets, statuses } from "../src/config/catalog";
 import { draftKey, seal, type Choice } from "../src/lib/client";
 import {
@@ -169,9 +169,8 @@ async function run() {
       await customerSearch.waitFor({ state: "hidden" });
       await assertNoEditableFocus();
       assert.ok(
-        Math.abs(
-          (await phone.evaluate(() => window.scrollY)) - openedScroll,
-        ) <= 1,
+        Math.abs((await phone.evaluate(() => window.scrollY)) - openedScroll) <=
+          1,
         "restores scroll position after selecting object",
       );
       const expectedRef = {
@@ -434,7 +433,7 @@ async function run() {
       () => document.querySelector("select")?.value === "SENT",
     );
     assert.equal((await get(phone)).status, "SENT");
-    await phone.getByRole("button", { name: t.newOrder }).click();
+    await phone.getByRole("button", { name: prep.delivery }).click();
     await chooseObject.tap();
     await phone.getByPlaceholder(t.find).fill("Заказчик с объектами");
     await phone.getByRole("button", { name: new RegExp(t.manual) }).click();
@@ -601,7 +600,7 @@ async function run() {
       };
       const expectedTitle = objectTitle(expectedRef);
       const expectedMeta = objectMeta(expectedRef);
-      await phone.getByRole("button", { name: t.newOrder }).click();
+      await phone.getByRole("button", { name: prep.delivery }).click();
       await chooseObject.tap();
       await folderYear
         .locator("option", { hasText: t.allYears })

@@ -1,3 +1,4 @@
+import { sources, syncSources } from "./preparation-import";
 import pg from "pg";
 import { execFileSync } from "node:child_process";
 import { constants, lstatSync } from "node:fs";
@@ -44,6 +45,24 @@ const file =
   (scan ? "private/customer-index.json" : undefined);
 if (!file) throw Error("Provide the JSON snapshot path");
 const output = resolve(file);
+const readers = resolve("private/readers");
+const parserEnv = {
+  NODE_ENV: process.env.NODE_ENV,
+  PATH: process.env.PATH,
+  HOME: process.env.HOME,
+  LANG: process.env.LANG,
+  ARCHIVE_PATH: process.env.ARCHIVE_PATH,
+  ACCOUNTING_FOP_PATH: process.env.ACCOUNTING_FOP_PATH,
+  ACCOUNTING_TOV_PATH: process.env.ACCOUNTING_TOV_PATH,
+  ANTIWORDHOME: process.env.ANTIWORDHOME,
+  PYTHONPATH: [readers, process.env.PYTHONPATH].filter(Boolean).join(":"),
+  ...(lstatSync(join(readers, "usr/bin/antiword"), { throwIfNoEntry: false })
+    ? {
+        PATH: join(readers, "usr/bin") + ":" + process.env.PATH,
+        ANTIWORDHOME: join(readers, "usr/share/antiword"),
+      }
+    : {}),
+};
 
 let archive: string | undefined;
 if (scan) {
@@ -79,8 +98,7 @@ const db = new pg.Client({ connectionString, connectionTimeoutMillis: 10_000 });
 await db.connect();
 let staging: string | undefined;
 try {
-  await db.query("BEGIN");
-  await db.query("LOCK TABLE source_entries IN SHARE ROW EXCLUSIVE MODE");
+  await db.query("SELECT pg_advisory_lock(803919)");
   // Scan inside the import lock so concurrent runs cannot apply scans out of order.
   const json = archive
     ? execFileSync(
@@ -88,13 +106,12 @@ try {
         [
           "-X",
           "utf8",
-          "scripts/index_folders.py",
-          archive,
-          "--out",
+          "scripts/scan.py",
           output,
-          "--stdout",
+          ...(args.includes("--full") ? ["--full"] : []),
         ],
         {
+          env: parserEnv,
           encoding: "utf8",
           maxBuffer: Infinity,
           stdio: ["ignore", "pipe", "inherit"],
@@ -102,11 +119,19 @@ try {
       )
     : await readFile(output, "utf8");
   const data = z
-    .object({ version: z.literal(1), entries: z.array(entry) })
+    .object({
+      version: z.literal(1),
+      entries: z.array(entry),
+      sources: sources.optional(),
+    })
     .parse(JSON.parse(json));
   if (!data.entries.length)
     throw Error("Archive index is empty. Check the archive path and mount.");
 
+  await db.query("BEGIN");
+  await db.query(
+    "LOCK TABLE source_entries,preparation_sources IN SHARE ROW EXCLUSIVE MODE",
+  );
   await db.query(
     "CREATE TEMP TABLE incoming (id text PRIMARY KEY, meta jsonb NOT NULL) ON COMMIT DROP",
   );
@@ -143,6 +168,8 @@ try {
   } = await db.query<{ added: number }>(
     "SELECT count(*)::int AS added FROM incoming LEFT JOIN source_entries USING (id) WHERE source_entries.id IS NULL",
   );
+  const reports =
+    scan && data.sources ? await syncSources(db, data.sources) : [];
   if (scan && !dry) {
     await mkdir(dirname(output), { recursive: true });
     staging = join(
@@ -159,6 +186,7 @@ try {
   );
   await db.query(dry ? "ROLLBACK" : "COMMIT");
   if (staging) await rename(staging, output);
+  for (const report of reports) console.log(report);
   const scanned = data.entries.length;
   const changed = updated.rowCount ?? 0;
   const warnings = data.entries.reduce(

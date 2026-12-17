@@ -707,3 +707,119 @@ button:disabled {
     flex: 1 1 190px;
   }
 }
+
+.prep {
+  max-width: 760px;
+  margin: auto;
+  grid-template-columns: minmax(0, 1fr);
+}
+.prep .target {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.target select {
+  width: 112px;
+}
+.prep summary,
+.evidence {
+  padding: 12px 0;
+}
+.evidence,
+.datefield,
+.pick {
+  border-top: 1px solid var(--border);
+}
+.datefield {
+  padding-top: 16px;
+  margin-top: 12px;
+}
+.compare {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(148px, 1.3fr);
+  gap: 6px;
+  align-items: center;
+  margin: 10px 0;
+}
+.compare b,
+.compare small,
+.source-result {
+  display: block;
+}
+.compare b {
+  font-size: 14px;
+}
+.compare input {
+  padding: 6px 3px;
+  max-width: 100%;
+  min-width: 0;
+}
+.pick {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+  cursor: pointer;
+  min-height: 48px;
+}
+.pick input {
+  width: 21px;
+  height: 21px;
+  min-height: 0;
+  flex: none;
+  accent-color: var(--ink);
+}
+.chips {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 10px 0;
+}
+.chips button {
+  font-size: 13px;
+  padding: 6px 10px;
+}
+.chips button[aria-pressed="true"],
+.prep button[aria-pressed="true"] {
+  background: var(--lime);
+  border-color: #658349;
+  opacity: 1;
+}
+.source-result {
+  width: 100%;
+  text-align: left;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  border-radius: 0;
+  padding: 12px 2px;
+}
+.source-result small {
+  display: block;
+  margin-top: 4px;
+}
+.sample {
+  background: #f5f6f1;
+  padding: 10px;
+  font-family: serif;
+}
+@media (max-width: 780px) {
+  .bar nav button {
+    padding: 6px 3px;
+    font-size: 14px;
+    flex: auto;
+  }
+  .prep .twocol button {
+    padding: 6px;
+  }
+  .prep .panel {
+    padding: 13px;
+  }
+}
+.source-controls {
+  position: sticky;
+  top: 0;
+  background: white;
+  padding: 5px 0;
+  z-index: 1;
+}

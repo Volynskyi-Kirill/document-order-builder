@@ -91,8 +91,9 @@ export type DocumentSelection = {
   year: number;
 };
 export type Role = "requester" | "executor";
-export type RecordView = {
-  body: Body;
+export type OrderBody = Body | import("./preparation").Preparation;
+export type RecordView<B extends OrderBody = Body> = {
+  body: B;
   id: string;
   number: string;
   created: string;
@@ -100,7 +101,7 @@ export type RecordView = {
   status: keyof typeof statuses;
   completed: string[];
   internal_note?: string;
-  revisions?: { version: number; body: Body; changed: string }[];
+  revisions?: { version: number; body: B; changed: string }[];
 };
 export function newEmail(): Email {
   return { id: crypto.randomUUID(), recipient: "father", to: "", items: [] };

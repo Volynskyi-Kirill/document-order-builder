@@ -1,4 +1,4 @@
-import { t } from "../config/text";
+import { prep, t } from "../config/text";
 
 export class ApiError extends Error {
   constructor(
@@ -27,13 +27,18 @@ export async function api<T>(action: string, body?: unknown): Promise<T> {
   if (!res.ok)
     throw new ApiError(
       res.status,
-      res.status === 409
-        ? t.conflict
-        : res.status === 401
-          ? t.expired
-          : res.status === 400
-            ? t.invalid
-            : t.error,
+      res.status === 412
+        ? prep.refresh
+        : res.status === 409
+          ? t.conflict
+          : res.status === 401
+            ? t.expired
+            : res.status === 400
+              ? (body as { body?: { kind?: string } })?.body?.kind ===
+                "preparation"
+                ? prep.invalid
+                : t.invalid
+              : t.error,
     );
   return res.json();
 }
